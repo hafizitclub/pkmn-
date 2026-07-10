@@ -1,0 +1,2141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Math Creature Quest: Overworld Edition</title>
+  <style>
+    html, body { margin: 0; min-height: 100%; background: #8ed6ff; }
+    #root { min-height: 100vh; }
+    .app-loading, .app-error {
+      min-height: 100vh; display: grid; place-items: center; text-align: center; padding: 24px; box-sizing: border-box;
+      font-family: "Comic Sans MS", "Chalkboard SE", "Segoe UI Rounded", sans-serif; color: #1d3557;
+      background: linear-gradient(180deg,#8ed6ff 0%,#d9f6ff 100%);
+    }
+    .app-error { display: block; }
+    .app-error pre { max-width: 900px; margin: 20px auto; padding: 16px; background: white; border: 3px solid #e63946; border-radius: 12px; overflow: auto; text-align: left; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <noscript>This game needs JavaScript enabled to run.</noscript>
+  <div id="root"><div class="app-loading">Loading Math Creature Quest…</div></div>
+
+  <script>
+    window.addEventListener('error', function(event) {
+      const root = document.getElementById('root');
+      if (!root || !root.textContent.includes('Loading Math Creature Quest')) return;
+      root.innerHTML = '<div class="app-error"><h1>Game failed to load</h1><pre>' + String(event.message || event.error || 'Unknown error').replace(/[&<>]/g, function(c){ return ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]); }) + '</pre></div>';
+    });
+  </script>
+
+  <script crossorigin src="https://cdn.jsdelivr.net/npm/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://cdn.jsdelivr.net/npm/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+
+  <script>
+    if (!window.Tone) {
+      // Safe fallback: allow the game to run even if Tone.js is blocked. It will simply be silent.
+      window.Tone = {
+        context: { state: 'running' },
+        start: async function(){},
+        now: function(){ return 0; },
+        Synth: function(){},
+        PolySynth: function(){ return { toDestination: function(){ return this; }, triggerAttackRelease: function(){} }; }
+      };
+    }
+    window.storage = {
+      async get(key) { const value = localStorage.getItem(key); return value === null ? null : { value }; },
+      async set(key, value) { localStorage.setItem(key, value); return { key, value }; },
+      async delete(key) { localStorage.removeItem(key); }
+    };
+    if (typeof structuredClone !== 'function') {
+      window.structuredClone = function(obj) { return JSON.parse(JSON.stringify(obj)); };
+    }
+  </script>
+
+  <script>
+const { useState, useEffect, useRef, useCallback } = React;
+const Tone = window.Tone;
+/* ============================================================
+   MATH CREATURE QUEST: OVERWORLD EDITION
+   Walk a tile-based world (D-pad or arrow keys), step through
+   tall grass for random wild encounters, talk to NPCs, walk
+   into Gyms to challenge leaders. Catch, train, evolve — all
+   powered by addition & subtraction up to 20.
+   ============================================================ */
+const rand = (n) => Math.floor(Math.random() * n);
+const pick = (arr) => arr[rand(arr.length)];
+const shuffle = (arr) => [...arr].sort(() => Math.random() - 0.5);
+const todayStr = () => new Date().toDateString();
+/* ---------- Types ---------- */
+const TYPES = {
+    fire: { name: "Fire", icon: "🔥", color: "#ff8c5a", beats: "leaf" },
+    leaf: { name: "Leaf", icon: "🌿", color: "#7ed957", beats: "water" },
+    water: { name: "Water", icon: "💧", color: "#5bc0eb", beats: "fire" },
+};
+const typeAdvantage = (atk, def) => TYPES[atk].beats === def;
+/* ---------- Creature dex ---------- */
+const SPECIES = {
+    f1: { id: "f1", name: "Sparkizard", emoji: "🦎", type: "fire", stage: 1, rarity: "common", evolvesTo: "f2", evolveLv: 4, starter: true },
+    f2: { id: "f2", name: "Drakeling", emoji: "🐲", type: "fire", stage: 2, rarity: "evolved", evolvesTo: "f3", evolveLv: 9 },
+    f3: { id: "f3", name: "Infernodon", emoji: "🐉", type: "fire", stage: 3, rarity: "evolved" },
+    f4: { id: "f4", name: "Flarefox", emoji: "🦊", type: "fire", stage: 1, rarity: "common", evolvesTo: "f5", evolveLv: 5 },
+    f5: { id: "f5", name: "Blazewolf", emoji: "🐺", type: "fire", stage: 2, rarity: "evolved" },
+    f6: { id: "f6", name: "Cinderchick", emoji: "🐤", type: "fire", stage: 1, rarity: "common", evolvesTo: "f7", evolveLv: 5 },
+    f7: { id: "f7", name: "Emberhawk", emoji: "🐦‍🔥", type: "fire", stage: 2, rarity: "evolved" },
+    f8: { id: "f8", name: "Lavabug", emoji: "🐞", type: "fire", stage: 1, rarity: "common", evolvesTo: "f9", evolveLv: 5 },
+    f9: { id: "f9", name: "Magmascorp", emoji: "🦂", type: "fire", stage: 2, rarity: "evolved" },
+    fL: { id: "fL", name: "Ignis", emoji: "🔥", type: "fire", stage: 3, rarity: "legendary" },
+    l1: { id: "l1", name: "Sproutle", emoji: "🐢", type: "leaf", stage: 1, rarity: "common", evolvesTo: "l2", evolveLv: 4, starter: true },
+    l2: { id: "l2", name: "Vinegator", emoji: "🐊", type: "leaf", stage: 2, rarity: "evolved", evolvesTo: "l3", evolveLv: 9 },
+    l3: { id: "l3", name: "Thornosaur", emoji: "🦕", type: "leaf", stage: 3, rarity: "evolved" },
+    l4: { id: "l4", name: "Leafgrub", emoji: "🐛", type: "leaf", stage: 1, rarity: "common", evolvesTo: "l5", evolveLv: 5 },
+    l5: { id: "l5", name: "Petalwing", emoji: "🦋", type: "leaf", stage: 2, rarity: "evolved" },
+    l6: { id: "l6", name: "Cloverbun", emoji: "🐰", type: "leaf", stage: 1, rarity: "common", evolvesTo: "l7", evolveLv: 5 },
+    l7: { id: "l7", name: "Bloomstag", emoji: "🦌", type: "leaf", stage: 2, rarity: "evolved" },
+    l8: { id: "l8", name: "Dewsnail", emoji: "🐌", type: "leaf", stage: 1, rarity: "common", evolvesTo: "l9", evolveLv: 5 },
+    l9: { id: "l9", name: "Mossfrog", emoji: "🐸", type: "leaf", stage: 2, rarity: "evolved" },
+    lL: { id: "lL", name: "Flora", emoji: "🌿", type: "leaf", stage: 3, rarity: "legendary" },
+    w1: { id: "w1", name: "Puffle", emoji: "🐡", type: "water", stage: 1, rarity: "common", evolvesTo: "w2", evolveLv: 4, starter: true },
+    w2: { id: "w2", name: "Sharkle", emoji: "🦈", type: "water", stage: 2, rarity: "evolved", evolvesTo: "w3", evolveLv: 9 },
+    w3: { id: "w3", name: "Whalelord", emoji: "🐳", type: "water", stage: 3, rarity: "evolved" },
+    w4: { id: "w4", name: "Splashfin", emoji: "🐟", type: "water", stage: 1, rarity: "common", evolvesTo: "w5", evolveLv: 5 },
+    w5: { id: "w5", name: "Dolphino", emoji: "🐬", type: "water", stage: 2, rarity: "evolved" },
+    w6: { id: "w6", name: "Puddleduck", emoji: "🦆", type: "water", stage: 1, rarity: "common", evolvesTo: "w7", evolveLv: 5 },
+    w7: { id: "w7", name: "Swanqua", emoji: "🦢", type: "water", stage: 2, rarity: "evolved" },
+    w8: { id: "w8", name: "Squibble", emoji: "🐙", type: "water", stage: 1, rarity: "common", evolvesTo: "w9", evolveLv: 5 },
+    w9: { id: "w9", name: "Squidra", emoji: "🦑", type: "water", stage: 2, rarity: "evolved" },
+    wL: { id: "wL", name: "Aquos", emoji: "🌊", type: "water", stage: 3, rarity: "legendary" },
+};
+const ALL_SPECIES = Object.values(SPECIES);
+const STARTERS = ["f1", "l1", "w1"];
+const levelOf = (xp) => 1 + Math.floor(xp / 6);
+const xpForLevel = (lv) => (lv - 1) * 6;
+/* ============================================================
+   REGION MAPS (tile legend)
+   . walkable ground      , tall grass (wild encounters!)
+   T tree  Y pine  ^ rock  W water  # tower wall   (blocked)
+   F flowers (walkable decoration)
+   G gym door   S shop door
+   a b P  friendly NPCs (bump to talk)
+   x y z  tower trainers (bump to battle)  C champion
+   E exit east (next region)   B exit west (back)
+   ============================================================ */
+/* A healing-center interior, themed per region. Step on the mat (M) to exit.
+   D = healer nurse, . = floor, # = wall, P = potted plant. */
+function makeCenter(floor, wall) {
+    return {
+        name: "Healing Center", floor, wall,
+        map: [
+            "#########",
+            "#...D...#",
+            "#.......#",
+            "#.P...P.#",
+            "#.......#",
+            "#...M...#",
+            "#########",
+        ],
+        spawn: { x: 4, y: 4 },
+        healer: { name: "Nurse Joy-Bell", emoji: "💗" },
+    };
+}
+const REGIONS = [
+    {
+        name: "Meadow Route", icon: "🌾", type: "add", max: 10,
+        ground: "#9bd77a", grassTile: "#7fc95e",
+        sky: "linear-gradient(180deg,#aee7ff 0%,#d8f7c0 100%)",
+        map: [
+            "TTTTTTTTTTTTTTTTTTTTTTTT",
+            "T..,,,...FF....TT...,,,T",
+            "T.,,,,......a.......,,,T",
+            "T.,,,,..TT.........,,,,T",
+            "T.......TT....FF...,,,,T",
+            "T..F.........TT.......FT",
+            "T.....HH....TT........,E",
+            "T.....HH..........,,,,,E",
+            "T..P............b.,,,,.T",
+            "T.........TT......,,,,.T",
+            "T..,,,....TT..........FT",
+            "T..,,,.........GG.....,T",
+            "T..,,,.....FF..GG.....,T",
+            "T.......FF............,T",
+            "T..SS........,,,......,T",
+            "T..SS........,,,...c..,T",
+            "TTTTTTTTTTTTTTTTTTTTTTTT",
+        ],
+        spawn: { x: 5, y: 8 },
+        npcs: {
+            P: { emoji: "🧪", name: "Professor Maple", lines: ["Welcome to Numberland, trainer!", "Walk through the wiggly tall grass 🌿 to find wild creatures!", "Win with your adding power, then CATCH them with a Star Ball!", "If your team gets tired, pop into the 💗 Healing Center to feel fresh again.", "When you're strong, find the Gym 🏟️ and challenge Leader Fern!"] },
+            a: { emoji: "👦", name: "Milo", lines: ["I saw a 🐰 Cloverbun deep in the tall grass!", "The grass goes on and on — keep exploring!"] },
+            b: { emoji: "👵", name: "Granny Fig", lines: ["Remember dear: 🔥 beats 🌿, 🌿 beats 💧, and 💧 beats 🔥!", "Pick the right creature and you'll hit twice as hard!"] },
+            c: { emoji: "🧒", name: "Pip", lines: ["The shop 🏪 is in the bottom-left corner!", "I'm saving coins for a cool hat."] },
+        },
+        wildPool: { common: ["l1", "l4", "l6", "l8"], evolved: ["l5", "l7"], legendary: "lL" },
+        gym: { trainer: "Leader Fern", trainerEmoji: "👩‍🌾", species: "l7", hp: 6, badge: "🌱", badgeName: "Sprout Badge" },
+        lesson: "Adding numbers up to 10",
+        story: "Welcome to Meadow Route! Wild Leaf creatures hide in the tall grass. It's a big meadow — walk around and see what jumps out!",
+        interior: makeCenter("#f3d9c0", "#d98c52"),
+    },
+    {
+        name: "Crystal Lake", icon: "💧", type: "sub", max: 10,
+        ground: "#a3dbc0", grassTile: "#7cc9a2",
+        sky: "linear-gradient(180deg,#9fd4ff 0%,#dff6ff 100%)",
+        map: [
+            "TTTTTTTTTTTTTTTTTTTTTTTT",
+            "T.,,,.........WWWW.,,,.T",
+            "T.,,,..a.....WWWWWW.,,,T",
+            "B............WWWWWW....E",
+            "B....HH......WWWWWW....E",
+            "T....HH.......WWWW..,,,T",
+            "T.................,,,,,T",
+            "T.......GG.......,,,,,,T",
+            "T.......GG.......,,,,,,T",
+            "T...........b.........FT",
+            "T..,,,................,T",
+            "T..,,,....FF.....WWW...T",
+            "T..,,,..........WWWWW..T",
+            "T.SS...........WWWWWW..T",
+            "T.SS....,,,.....WWWW..cT",
+            "T.......,,,...........,T",
+            "TTTTTTTTTTTTTTTTTTTTTTTT",
+        ],
+        spawn: { x: 1, y: 3 },
+        npcs: {
+            a: { emoji: "🎣", name: "Fisher Finn", lines: ["The lake creatures love take-away questions!", "Try catching a 🐙 Squibble — they're so silly!"] },
+            b: { emoji: "👧", name: "Lily", lines: ["Leader Marina uses 💧 Water creatures...", "Hmm, which type beats Water? 🌿 Leaf does!"] },
+            c: { emoji: "🛶", name: "Boater Bo", lines: ["Don't fall in the lake! You can't walk on water.", "Walk around it to reach the far grass."] },
+        },
+        wildPool: { common: ["w1", "w4", "w6", "w8"], evolved: ["w5", "w7"], legendary: "wL" },
+        gym: { trainer: "Leader Marina", trainerEmoji: "🧜‍♀️", species: "w5", hp: 6, badge: "💧", badgeName: "Droplet Badge" },
+        lesson: "Taking away within 10",
+        story: "Splash! A huge lake fills Crystal Lake, with water creatures all around. Use your take-away power to win!",
+        interior: makeCenter("#cfe9f7", "#0096c7"),
+    },
+    {
+        name: "Ember Hills", icon: "🌋", type: "add", max: 20,
+        ground: "#e8a06a", grassTile: "#d98c52",
+        sky: "linear-gradient(180deg,#ffc8a8 0%,#ffe9c9 100%)",
+        map: [
+            "^^^^^^^^^^^^^^^^^^^^^^^^",
+            "^.,,,...^^^.....,,,....^",
+            "^.,,,..a..^^...,,,,,...^",
+            "B..........^^.,,,,,,...E",
+            "B....HH.....^^........^^",
+            "^....HH......^^........^",
+            "^..P......^^.........,,^",
+            "^........^^.....b...,,,^",
+            "^..,,,...^^.........,,,^",
+            "^..,,,..............,,,^",
+            "^..,,,.....GG..........^",
+            "^.........GG.....^^....^",
+            "^...FF..........^^.....^",
+            "^.SS...,,,,....^^.....c^",
+            "^.SS...,,,,...........,^",
+            "^.....,,,,............,^",
+            "^^^^^^^^^^^^^^^^^^^^^^^^",
+        ],
+        spawn: { x: 1, y: 3 },
+        npcs: {
+            a: { emoji: "⛏️", name: "Miner Max", lines: ["It's toasty here! The numbers grow up to 20!", "Fire creatures hide in the warm grass. 🔥"] },
+            b: { emoji: "🧯", name: "Ranger Rosa", lines: ["Leader Blaze is super strong with 🔥 Fire...", "Bring a 💧 Water creature — Water beats Fire!"] },
+            c: { emoji: "🌋", name: "Geologist Gem", lines: ["Those big rocks 🪨 block your path — walk around!", "The Gym is in the middle of the hills."] },
+        },
+        wildPool: { common: ["f1", "f4", "f6", "f8"], evolved: ["f5", "f7"], legendary: "fL" },
+        gym: { trainer: "Leader Blaze", trainerEmoji: "🧑‍🚒", species: "f5", hp: 6, badge: "🔥", badgeName: "Flame Badge" },
+        lesson: "Adding numbers up to 20",
+        story: "Phew, it's hot in Ember Hills — and the numbers go all the way to 20! Wind through the rocky paths.",
+        interior: makeCenter("#ffe9c9", "#d62828"),
+    },
+    {
+        name: "Frost Hollow", icon: "❄️", type: "sub", max: 20,
+        ground: "#eaf6ff", grassTile: "#cfe9f7",
+        sky: "linear-gradient(180deg,#b6e6f7 0%,#eafcff 100%)",
+        map: [
+            "YYYYYYYYYYYYYYYYYYYYYYYY",
+            "Y.,,,....Y.....,,,.....Y",
+            "Y.,,,..a.Y....,,,,,....Y",
+            "B........Y...,,,,,,....E",
+            "B....HH..Y............YY",
+            "Y....HH..YY...........,Y",
+            "Y..P......Y.........,,,Y",
+            "Y.........Y....b...,,,,Y",
+            "Y..,,,....YY......,,,,,Y",
+            "Y..,,,.............,,,,Y",
+            "Y..,,,.....GG.........,Y",
+            "Y.........GG....YY....,Y",
+            "Y..FF..........YY.....,Y",
+            "Y.SS...,,,,...YY.....c.Y",
+            "Y.SS...,,,,..........,,Y",
+            "Y......,,,,.........,,,Y",
+            "YYYYYYYYYYYYYYYYYYYYYYYY",
+        ],
+        spawn: { x: 1, y: 3 },
+        npcs: {
+            a: { emoji: "⛷️", name: "Skier Sven", lines: ["Brrr! ALL kinds of creatures shelter here.", "I once saw a ✨ LEGENDARY spirit in the deep snow grass!"] },
+            b: { emoji: "🧣", name: "Elder Wren", lines: ["Leader Glacia's Swanqua is 💧 Water type.", "🌿 Leaf beats 💧 Water... just saying!"] },
+            c: { emoji: "☃️", name: "Frosty Fran", lines: ["The pine trees 🌲 are too thick to walk through.", "Bundle up and keep exploring!"] },
+        },
+        wildPool: { common: ["f4", "l6", "w6", "l8", "w8", "f8"], evolved: ["f7", "l5", "w7", "w5"], legendary: ["fL", "lL", "wL"] },
+        gym: { trainer: "Leader Glacia", trainerEmoji: "🧝‍♀️", species: "w7", hp: 6, badge: "❄️", badgeName: "Snowflake Badge" },
+        lesson: "Taking away within 20",
+        story: "Brrr! Frost Hollow is a wide snowy field. Creatures of every type shelter here — even legendary spirits!",
+        interior: makeCenter("#eafcff", "#5e60ce"),
+    },
+    {
+        name: "Champion's Tower", icon: "🏰", type: "mixed", max: 20,
+        ground: "#cbb7f7", grassTile: "#b59ff0",
+        sky: "linear-gradient(180deg,#cbb7f7 0%,#f3e9ff 100%)",
+        map: [
+            "################",
+            "#......CC......#",
+            "#......CC......#",
+            "#..............#",
+            "######....######",
+            "#......z.......#",
+            "#..............#",
+            "######....######",
+            "#.....y........#",
+            "#..............#",
+            "######....######",
+            "#........x.....#",
+            "#..............#",
+            "#......aa......#",
+            "B..............#",
+            "################",
+        ],
+        spawn: { x: 1, y: 14 },
+        npcs: {
+            a: { emoji: "🛎️", name: "Tower Guide", lines: ["Welcome to the Champion's Tower!", "Three Ace Trainers guard the stairs — bump into them to battle!", "Champion Aurora waits at the very top with a LEGENDARY creature. Good luck!"] },
+        },
+        tower: { x: { trainer: "Ace Trainer Rex", trainerEmoji: "🧑‍🚀", species: "f5", hp: 5 }, y: { trainer: "Ace Trainer Sky", trainerEmoji: "👩‍🎤", species: "w7", hp: 5 }, z: { trainer: "Ace Trainer Nova", trainerEmoji: "🧑‍🎓", species: "l3", hp: 6 } },
+        gym: { trainer: "Champion Aurora", trainerEmoji: "🦸‍♀️", species: null, hp: 6, badge: "👑", badgeName: "Champion Crown" },
+        lesson: "Adding AND taking away up to 20",
+        story: "The final test! Climb the tower, beat three Ace Trainers, and face Champion Aurora at the top. Mixed questions await!",
+    },
+];
+const BLOCKED = new Set(["T", "Y", "^", "W", "#"]);
+const NPC_CHARS = new Set(["a", "b", "c", "P"]);
+const TRAINER_CHARS = new Set(["x", "y", "z"]);
+const VIEW_W = 11, VIEW_H = 9; // camera window in tiles
+const HEROES = [
+    { emoji: "🧒", name: "Alex", palette: { skin: "#f0c8a0", hair: "#6b4226", shirt: "#e94f4f", pants: "#3a5ba0", hairstyle: "short" } },
+    { emoji: "👧", name: "Ruby", palette: { skin: "#f7d6b8", hair: "#e07a2f", shirt: "#2ab5a5", pants: "#7b5fd1", hairstyle: "long" } },
+    { emoji: "🧑‍🦱", name: "Theo", palette: { skin: "#c98f5f", hair: "#2b2b2b", shirt: "#ffd166", pants: "#444444", hairstyle: "curly" } },
+    { emoji: "👩‍🦰", name: "Poppy", palette: { skin: "#ffe0c4", hair: "#b33939", shirt: "#9b59b6", pants: "#2d6a4f", hairstyle: "long" } },
+];
+const SHOP_ITEMS = [
+    { id: "hat_cap", slot: "heroHat", emoji: "🧢", name: "Trainer Cap", price: 20 },
+    { id: "hat_bow", slot: "heroHat", emoji: "🎀", name: "Big Bow", price: 25 },
+    { id: "hat_top", slot: "heroHat", emoji: "🎩", name: "Top Hat", price: 35 },
+    { id: "hat_crown", slot: "heroHat", emoji: "👑", name: "Royal Crown", price: 60 },
+    { id: "c_bow", slot: "creatureAcc", emoji: "🎀", name: "Creature Bow", price: 20 },
+    { id: "c_shades", slot: "creatureAcc", emoji: "🕶️", name: "Cool Shades", price: 25 },
+    { id: "c_scarf", slot: "creatureAcc", emoji: "🧣", name: "Cozy Scarf", price: 30 },
+    { id: "c_star", slot: "creatureAcc", emoji: "⭐", name: "Star Badge", price: 50 },
+];
+const WORD_ITEMS = [
+    { thing: "berries", emoji: "🫐" }, { thing: "stars", emoji: "⭐" },
+    { thing: "cookies", emoji: "🍪" }, { thing: "shells", emoji: "🐚" },
+    { thing: "flowers", emoji: "🌼" }, { thing: "fish snacks", emoji: "🐟" },
+];
+const WORD_NAMES = ["Mia", "Sam", "Zoe", "Ben", "Ava", "Kai"];
+const CHEERS = ["Amazing! ⭐", "You did it! 🎉", "Super smart! 🌟", "Wow, great job! 💪", "Fantastic! 🥳", "Brilliant! ✨"];
+const TRY_AGAIN = ["Almost! Try again 💛", "So close! Have another go 🌈", "Good try! Look at the hint 🔍"];
+/* ---------- Sound ---------- */
+let synth = null;
+function getSynth() {
+    if (!synth) {
+        try {
+            synth = new Tone.PolySynth(Tone.Synth, { volume: -8 }).toDestination();
+        }
+        catch (e) { }
+    }
+    return synth;
+}
+async function playSound(kind, muted) {
+    if (muted)
+        return;
+    try {
+        if (Tone.context.state !== "running")
+            await Tone.start();
+        const s = getSynth();
+        if (!s)
+            return;
+        const now = Tone.now();
+        if (kind === "click")
+            s.triggerAttackRelease("C5", "16n", now);
+        if (kind === "step")
+            s.triggerAttackRelease("C3", "32n", now);
+        if (kind === "bump")
+            s.triggerAttackRelease("E3", "16n", now);
+        if (kind === "encounter") {
+            s.triggerAttackRelease("G4", "16n", now);
+            s.triggerAttackRelease("C5", "16n", now + 0.1);
+        }
+        if (kind === "correct") {
+            s.triggerAttackRelease("C5", "16n", now);
+            s.triggerAttackRelease("E5", "16n", now + 0.08);
+            s.triggerAttackRelease("G5", "8n", now + 0.16);
+        }
+        if (kind === "super") {
+            s.triggerAttackRelease("C5", "16n", now);
+            s.triggerAttackRelease("E5", "16n", now + 0.06);
+            s.triggerAttackRelease("G5", "16n", now + 0.12);
+            s.triggerAttackRelease("C6", "8n", now + 0.18);
+        }
+        if (kind === "wrong")
+            s.triggerAttackRelease("A3", "8n", now);
+        if (kind === "win") {
+            ["C5", "E5", "G5", "C6"].forEach((n, i) => s.triggerAttackRelease(n, "8n", now + i * 0.13));
+            s.triggerAttackRelease(["C5", "E5", "G5", "C6"], "2n", now + 0.6);
+        }
+        if (kind === "catch") {
+            ["E5", "G5", "B5", "E6"].forEach((n, i) => s.triggerAttackRelease(n, "16n", now + i * 0.1));
+        }
+        if (kind === "evolve") {
+            ["C4", "E4", "G4", "C5", "E5", "G5", "C6"].forEach((n, i) => s.triggerAttackRelease(n, "16n", now + i * 0.09));
+            s.triggerAttackRelease(["C5", "E5", "G5"], "2n", now + 0.7);
+        }
+        if (kind === "coin")
+            s.triggerAttackRelease("B5", "16n", now);
+        if (kind === "shield")
+            s.triggerAttackRelease(["E4", "B4"], "8n", now);
+    }
+    catch (e) { }
+}
+/* ---------- Storage ---------- */
+const memStore = {};
+async function loadJSON(key) {
+    var _a;
+    try {
+        const r = await window.storage.get(key);
+        return r ? JSON.parse(r.value) : null;
+    }
+    catch (e) {
+        return (_a = memStore[key]) !== null && _a !== void 0 ? _a : null;
+    }
+}
+async function saveJSON(key, val) {
+    try {
+        await window.storage.set(key, JSON.stringify(val));
+    }
+    catch (e) {
+        memStore[key] = val;
+    }
+}
+let uidCounter = 0;
+const newUid = () => `${Date.now()}-${uidCounter++}-${rand(999)}`;
+function newProfile(name, heroIdx, starterId) {
+    const starterUid = newUid();
+    return {
+        id: String(Date.now()) + String(rand(999)),
+        name, heroIdx,
+        coins: 0, gems: 0,
+        badges: [],
+        team: [{ uid: starterUid, speciesId: starterId, xp: 0 }],
+        activeUid: starterUid,
+        dexSeen: [starterId],
+        defeated: [], // tower trainers beaten, e.g. "4-x"
+        factStats: {},
+        inventory: [],
+        equipped: { heroHat: null, creatureAcc: null },
+        streak: { last: null, count: 0 },
+        daily: { date: todayStr(), wins: 0, claimed: false },
+        storySeen: [],
+        timeSec: 0, totalQ: 0, totalCorrect: 0,
+        settings: { muted: false, practice: { enabled: false, type: "add", max: 10, unlockAll: false, answerStyle: "buttons", lightning: false } },
+    };
+}
+/* ---------- Question engine ---------- */
+function factKey(q) { return `${q.a}${q.op === "+" ? "+" : "-"}${q.b}`; }
+function weakFactsFor(factStats, type, max) {
+    const out = [];
+    for (const [key, s] of Object.entries(factStats || {})) {
+        if (s.w <= s.c)
+            continue;
+        const op = key.includes("+") ? "add" : "sub";
+        if (type !== "mixed" && op !== type)
+            continue;
+        const [a, b] = key.split(/[+-]/).map(Number);
+        if (op === "add" && a + b > max)
+            continue;
+        if (op === "sub" && a > max)
+            continue;
+        out.push({ a, b, op });
+    }
+    return out;
+}
+function genCore(type, max, factStats) {
+    const weak = weakFactsFor(factStats, type, max);
+    if (weak.length > 0 && Math.random() < 0.35) {
+        const f = pick(weak);
+        return { a: f.a, b: f.b, t: f.op };
+    }
+    const t = type === "mixed" ? pick(["add", "sub"]) : type;
+    let a, b;
+    if (t === "add") {
+        const sum = 2 + rand(max - 1);
+        a = 1 + rand(sum - 1);
+        b = sum - a;
+    }
+    else {
+        a = 2 + rand(max - 1);
+        b = 1 + rand(a);
+    }
+    return { a, b, t };
+}
+function genQuestion(type, max, factStats, answerStyle) {
+    const { a, b, t } = genCore(type, max, factStats);
+    const answer = t === "add" ? a + b : a - b;
+    const q = { a, b, op: t === "add" ? "+" : "−", type: t, answer };
+    if (answerStyle === "numpad" || (answerStyle === "mix" && Math.random() < 0.4))
+        q.format = "typed";
+    else if (Math.random() < 0.25 && b >= 1) {
+        q.format = "missing";
+        q.missingAnswer = b;
+    }
+    else
+        q.format = "mc";
+    const target = q.format === "missing" ? q.missingAnswer : q.answer;
+    if (q.format !== "typed") {
+        const wrongs = new Set();
+        for (const w of shuffle([target + 1, target - 1, target + 2, target - 2, target + 3])) {
+            if (w >= 0 && w !== target && wrongs.size < 2)
+                wrongs.add(w);
+        }
+        let filler = target + 4;
+        while (wrongs.size < 2) {
+            if (filler !== target)
+                wrongs.add(filler);
+            filler++;
+        }
+        q.choices = shuffle([target, ...wrongs]);
+    }
+    q.target = target;
+    if (q.format !== "missing" && Math.random() < 0.25) {
+        const item = pick(WORD_ITEMS);
+        const n1 = pick(WORD_NAMES), n2 = pick(WORD_NAMES.filter((n) => n !== n1));
+        q.word = t === "add"
+            ? { text: `${n1} has ${a} ${item.thing}. ${n2} gives ${n1} ${b} more. How many ${item.thing} now?`, emoji: item.emoji }
+            : { text: `${n1} has ${a} ${item.thing}. ${n1} gives ${b} away. How many ${item.thing} are left?`, emoji: item.emoji };
+    }
+    return q;
+}
+/* ---------- Hint visuals ---------- */
+function TenFrames({ q }) {
+    const total = q.type === "add" ? q.a + q.b : q.a;
+    const frames = total > 10 ? 2 : 1;
+    const cells = [];
+    for (let i = 0; i < frames * 10; i++) {
+        let content = null;
+        if (i < total) {
+            if (q.type === "add")
+                content = React.createElement("div", { className: "dot", style: { background: i < q.a ? "#3f8fd6" : "#5fae3a" } });
+            else {
+                const crossed = i >= q.a - q.b;
+                content = (React.createElement("div", { className: "dot", style: { background: crossed ? "#f3b6b6" : "#3f8fd6", position: "relative" } }, crossed && React.createElement("span", { style: { position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", color: "#c0392b", fontWeight: 900, fontSize: 18 } }, "\u2715")));
+            }
+        }
+        cells.push(content);
+    }
+    return (React.createElement("div", null,
+        React.createElement("div", { style: { fontWeight: 800, color: "#444", marginBottom: 6, fontSize: 15 } }, q.type === "add" ? React.createElement(React.Fragment, null,
+            "\uD83D\uDD35 ",
+            q.a,
+            " blue + \uD83D\uDFE2 ",
+            q.b,
+            " green \u2014 count them all!") : React.createElement(React.Fragment, null,
+            "Start with ",
+            q.a,
+            " dots, cross out ",
+            q.b,
+            " \u2014 count what is left!")),
+        React.createElement("div", { style: { display: "flex", flexDirection: "column", gap: 8 } }, Array.from({ length: frames }).map((_, f) => (React.createElement("div", { key: f, style: { display: "grid", gridTemplateColumns: "repeat(5, 34px)", gridTemplateRows: "repeat(2, 34px)", border: "3px solid #555", borderRadius: 8, overflow: "hidden", width: "fit-content", background: "#fff" } }, cells.slice(f * 10, f * 10 + 10).map((c, i) => (React.createElement("div", { key: i, style: { border: "1px solid #bbb", display: "flex", alignItems: "center", justifyContent: "center" } }, c)))))))));
+}
+function NumberLine({ q }) {
+    const lineMax = q.a + q.b > 10 || q.a > 10 ? 20 : 10;
+    const W = 560, pad = 24;
+    const x = (n) => pad + (n / lineMax) * (W - pad * 2);
+    const hops = [];
+    for (let i = 0; i < q.b; i++) {
+        const from = q.type === "add" ? q.a + i : q.a - i;
+        hops.push([from, q.type === "add" ? from + 1 : from - 1]);
+    }
+    const color = q.type === "add" ? "#5fae3a" : "#e2574c";
+    return (React.createElement("div", null,
+        React.createElement("div", { style: { fontWeight: 800, color: "#444", marginBottom: 4, fontSize: 15 } }, q.type === "add" ? React.createElement(React.Fragment, null,
+            "Start at ",
+            q.a,
+            ", hop forward ",
+            q.b,
+            " times! \uD83D\uDC30") : React.createElement(React.Fragment, null,
+            "Start at ",
+            q.a,
+            ", hop back ",
+            q.b,
+            " times! \uD83D\uDC30")),
+        React.createElement("svg", { viewBox: `0 0 ${W} 90`, style: { width: "100%", maxWidth: 560, background: "#fff", borderRadius: 12 } },
+            React.createElement("line", { x1: pad, y1: 62, x2: W - pad, y2: 62, stroke: "#555", strokeWidth: "3" }),
+            Array.from({ length: lineMax + 1 }).map((_, n) => (React.createElement("g", { key: n },
+                React.createElement("line", { x1: x(n), y1: 56, x2: x(n), y2: 68, stroke: "#555", strokeWidth: n % 5 === 0 ? 3 : 2 }),
+                React.createElement("text", { x: x(n), y: 84, textAnchor: "middle", fontSize: lineMax === 20 ? 13 : 15, fontWeight: "700", fill: "#333" }, n)))),
+            hops.map(([f, t], i) => {
+                const mx = (x(f) + x(t)) / 2;
+                return React.createElement("path", { key: i, d: `M ${x(f)} 56 Q ${mx} ${26 - (i % 2) * 4} ${x(t)} 56`, fill: "none", stroke: color, strokeWidth: "3", markerEnd: "url(#arr)" });
+            }),
+            React.createElement("defs", null,
+                React.createElement("marker", { id: "arr", markerWidth: "8", markerHeight: "8", refX: "6", refY: "4", orient: "auto" },
+                    React.createElement("path", { d: "M0,0 L8,4 L0,8 z", fill: color }))),
+            React.createElement("circle", { cx: x(q.a), cy: 62, r: 6, fill: "#3f8fd6" }))));
+}
+function CountingHint({ q }) {
+    const emoji = q.word ? q.word.emoji : q.type === "add" ? "🟡" : "🍎";
+    const makeTen = q.type === "add" && q.a < 10 && q.b < 10 && q.a + q.b > 10;
+    const bigger = Math.max(q.a, q.b), smaller = Math.min(q.a, q.b);
+    return (React.createElement("div", null,
+        React.createElement("div", { style: { fontWeight: 800, color: "#444", marginBottom: 6, fontSize: 15 } }, "Count the objects! \uD83D\uDC46"),
+        React.createElement("div", { style: { background: "#fff", borderRadius: 12, padding: 10, fontSize: 26, lineHeight: 1.5 } }, q.type === "add" ? (React.createElement(React.Fragment, null,
+            React.createElement("div", null,
+                Array.from({ length: q.a }).map((_, i) => React.createElement("span", { key: i }, emoji)),
+                " ",
+                React.createElement("b", { style: { fontSize: 20 } },
+                    "(",
+                    q.a,
+                    ")")),
+            React.createElement("div", null,
+                Array.from({ length: q.b }).map((_, i) => React.createElement("span", { key: i }, emoji)),
+                " ",
+                React.createElement("b", { style: { fontSize: 20 } },
+                    "(",
+                    q.b,
+                    ")")))) : (React.createElement("div", null,
+            Array.from({ length: q.a }).map((_, i) => (React.createElement("span", { key: i, style: i >= q.a - q.b ? { opacity: 0.35, textDecoration: "line-through" } : {} }, emoji))),
+            React.createElement("b", { style: { fontSize: 20 } },
+                " \u2014 cross out ",
+                q.b)))),
+        makeTen && (React.createElement("div", { style: { marginTop: 8, background: "#fff8d6", border: "3px dashed #e0a800", borderRadius: 12, padding: "8px 12px", fontWeight: 800, color: "#7a5c00", fontSize: 16 } },
+            "\uD83C\uDF1F Make ten! ",
+            bigger,
+            " + ",
+            10 - bigger,
+            " = 10, then 10 + ",
+            smaller - (10 - bigger),
+            " = ",
+            q.a + q.b))));
+}
+/* ---------- Shared UI ---------- */
+function BigButton({ children, onClick, color = "#ffb703", disabled, style }) {
+    return (React.createElement("button", { onClick: onClick, disabled: disabled, className: "bigbtn", style: {
+            background: disabled ? "#ccc" : color, border: "none", borderRadius: 20, padding: "14px 26px",
+            fontSize: 22, fontWeight: 900, color: "#3a2d00", cursor: disabled ? "default" : "pointer",
+            boxShadow: disabled ? "none" : "0 5px 0 rgba(0,0,0,.18)", fontFamily: "inherit", ...style,
+        } }, children));
+}
+function TypeBadge({ type, size = 14 }) {
+    const t = TYPES[type];
+    return (React.createElement("span", { style: { background: t.color, color: "#fff", borderRadius: 999, padding: `2px ${size * 0.6}px`, fontWeight: 900, fontSize: size, whiteSpace: "nowrap" } },
+        t.icon,
+        " ",
+        t.name));
+}
+function Sprite({ emoji, hat, size = 64, className, sparkle, style }) {
+    return (React.createElement("span", { className: className, style: { position: "relative", display: "inline-block", fontSize: size, lineHeight: 1.15, ...style } },
+        sparkle && React.createElement("span", { style: { position: "absolute", top: -size * 0.15, left: -size * 0.25, fontSize: size * 0.4 } }, "\u2728"),
+        emoji,
+        hat && React.createElement("span", { style: { position: "absolute", top: -size * 0.42, left: "50%", transform: "translateX(-50%)", fontSize: size * 0.5 } }, hat),
+        sparkle && React.createElement("span", { style: { position: "absolute", bottom: 0, right: -size * 0.25, fontSize: size * 0.4 } }, "\u2728")));
+}
+function NumPad({ value, onChange, onSubmit, muted }) {
+    const key = (k) => (React.createElement("button", { key: k, className: "bigbtn", onClick: () => { playSound("click", muted); onChange(k); }, style: { background: "#fff", border: "3px solid #1d3557", borderRadius: 14, fontSize: 26, fontWeight: 900, padding: "10px 0", fontFamily: "inherit", cursor: "pointer", color: "#1d3557" } }, k === "back" ? "⌫" : k));
+    return (React.createElement("div", { style: { maxWidth: 300, margin: "0 auto" } },
+        React.createElement("div", { style: { background: "#fff", border: "4px solid #1d3557", borderRadius: 14, fontSize: 34, fontWeight: 900, minHeight: 52, color: "#1d3557", marginBottom: 8, display: "flex", alignItems: "center", justifyContent: "center" } }, value === "" ? React.createElement("span", { style: { opacity: 0.3 } }, "?") : value),
+        React.createElement("div", { style: { display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 6 } },
+            [1, 2, 3, 4, 5, 6, 7, 8, 9, 0, "back"].map(key),
+            React.createElement(BigButton, { color: "#7ed957", style: { fontSize: 20, padding: "10px 0", borderRadius: 14 }, onClick: onSubmit, disabled: value === "" }, "OK \u2705"))));
+}
+/* ============================================================
+   PIXEL SPRITE ENGINE — drawn trainers & NPCs that turn + walk
+   4 facings (down/up/left/right), 2 walk frames, palette colors
+   ============================================================ */
+const SPR_DOWN_0 = [
+    "....HHHH....",
+    "...HHHHHH...",
+    "...HSSSSH...",
+    "...SSSSSS...",
+    "...SESSES...",
+    "...SSSSSS...",
+    "....SSSS....",
+    "...TTTTTT...",
+    "..TTTTTTTT..",
+    "..STTTTTTS..",
+    "...TTTTTT...",
+    "...PPPPPP...",
+    "...PP..PP...",
+    "...BB..BB...",
+];
+const SPR_DOWN_1 = [...SPR_DOWN_0.slice(0, 11),
+    "...PPPPPP...",
+    "..PP....PP..",
+    ".BB......BB.",
+];
+const SPR_UP_0 = [
+    "....HHHH....",
+    "...HHHHHH...",
+    "...HHHHHH...",
+    "...HHHHHH...",
+    "...HHHHHH...",
+    "...SSSSSS...",
+    "....SSSS....",
+    "...TTTTTT...",
+    "..TTTTTTTT..",
+    "..STTTTTTS..",
+    "...TTTTTT...",
+    "...PPPPPP...",
+    "...PP..PP...",
+    "...BB..BB...",
+];
+const SPR_UP_1 = [...SPR_UP_0.slice(0, 11),
+    "...PPPPPP...",
+    "..PP....PP..",
+    ".BB......BB.",
+];
+const SPR_SIDE_0 = [
+    "....HHHH....",
+    "...HHHHHH...",
+    "...HHHSSS...",
+    "...HHSSSS...",
+    "...HHSSES...",
+    "...HHSSSS...",
+    "....SSSS....",
+    "...TTTTTT...",
+    "...TTTTTS...",
+    "...TTTTTT...",
+    "...TTTTTT...",
+    "...PPPPPP...",
+    "....PPPP....",
+    "....BBBB....",
+];
+const SPR_SIDE_1 = [...SPR_SIDE_0.slice(0, 11),
+    "...PPPPPP...",
+    "...PPP.PP...",
+    "..BB....BB..",
+];
+function gridFor(dir, frame) {
+    const f = frame % 2;
+    if (dir === "up")
+        return f ? SPR_UP_1 : SPR_UP_0;
+    if (dir === "left" || dir === "right")
+        return f ? SPR_SIDE_1 : SPR_SIDE_0;
+    return f ? SPR_DOWN_1 : SPR_DOWN_0;
+}
+function applyHair(rows, style, dir) {
+    const g = rows.map((r) => r.split(""));
+    const set = (x, y) => { if (g[y] && g[y][x] !== undefined && g[y][x] === ".")
+        g[y][x] = "H"; };
+    const setAny = (x, y) => { if (g[y] && g[y][x] !== undefined)
+        g[y][x] = "H"; };
+    if (style === "long") {
+        if (dir === "left" || dir === "right") {
+            for (let y = 2; y <= 8; y++) {
+                setAny(2, y);
+                setAny(3, y);
+            }
+        }
+        else {
+            for (let y = 2; y <= 7; y++) {
+                setAny(2, y);
+                setAny(9, y);
+            }
+        }
+    }
+    if (style === "curly") {
+        set(2, 0);
+        set(9, 0);
+        set(2, 1);
+        set(9, 1);
+        set(1, 1);
+        set(10, 1);
+    }
+    return g;
+}
+function spriteColor(ch, p) {
+    if (ch === "S")
+        return p.skin;
+    if (ch === "H")
+        return p.hair;
+    if (ch === "T")
+        return p.shirt;
+    if (ch === "P")
+        return p.pants;
+    if (ch === "B")
+        return "#5b3a1e";
+    if (ch === "E")
+        return "#222";
+    return null;
+}
+function PixelPerson({ palette, dir = "down", frame = 0, hat, size, className, style }) {
+    const flip = dir === "left";
+    const rows = applyHair(gridFor(dir, frame), palette.hairstyle || "short", dir);
+    return (React.createElement("svg", { viewBox: "0 -3.2 12 17.2", className: className, style: { display: "block", width: size !== null && size !== void 0 ? size : "100%", height: "auto", transform: flip ? "scaleX(-1)" : "none", ...style }, shapeRendering: "crispEdges" },
+        rows.map((row, y) => row.map((ch, x) => {
+            const c = spriteColor(ch, palette);
+            return c ? React.createElement("rect", { key: `${x}-${y}`, x: x, y: y, width: "1.05", height: "1.05", fill: c }) : null;
+        })),
+        hat && (React.createElement("text", { x: "6", y: "-0.2", textAnchor: "middle", fontSize: "5.5", style: flip ? { transform: "scaleX(-1)", transformOrigin: "6px 0px" } : undefined }, hat))));
+}
+/* NPC / leader / trainer palettes, looked up by display name */
+const PAL_BY_NAME = {
+    "Professor Maple": { skin: "#f0c8a0", hair: "#cccccc", shirt: "#ffffff", pants: "#555555", hairstyle: "short" },
+    "Milo": { skin: "#f7d6b8", hair: "#6b4226", shirt: "#58b368", pants: "#355070", hairstyle: "short" },
+    "Granny Fig": { skin: "#f0c8a0", hair: "#d8d8d8", shirt: "#b497d6", pants: "#777777", hairstyle: "long" },
+    "Fisher Finn": { skin: "#e8b88a", hair: "#3e2c1c", shirt: "#1d3557", pants: "#6c584c", hairstyle: "short" },
+    "Lily": { skin: "#ffe0c4", hair: "#f2cc5d", shirt: "#f28ab2", pants: "#5390d9", hairstyle: "long" },
+    "Miner Max": { skin: "#c98f5f", hair: "#2b2b2b", shirt: "#8a5a44", pants: "#444444", hairstyle: "short" },
+    "Ranger Rosa": { skin: "#e8b88a", hair: "#5e3a1e", shirt: "#e63946", pants: "#2d6a4f", hairstyle: "long" },
+    "Skier Sven": { skin: "#f7d6b8", hair: "#e9d8a6", shirt: "#00b4d8", pants: "#1d3557", hairstyle: "short" },
+    "Elder Wren": { skin: "#e8c9a8", hair: "#bdbdbd", shirt: "#9d8189", pants: "#5e548e", hairstyle: "long" },
+    "Tower Guide": { skin: "#f0c8a0", hair: "#6b4226", shirt: "#ffd166", pants: "#1d3557", hairstyle: "short" },
+    "Ace Trainer Rex": { skin: "#c98f5f", hair: "#e0e0e0", shirt: "#adb5bd", pants: "#212529", hairstyle: "short" },
+    "Ace Trainer Sky": { skin: "#ffe0c4", hair: "#ff6fae", shirt: "#845ec2", pants: "#2b2d42", hairstyle: "long" },
+    "Ace Trainer Nova": { skin: "#f0c8a0", hair: "#2ec4b6", shirt: "#cbf3f0", pants: "#1d3557", hairstyle: "curly" },
+    "Champion Aurora": { skin: "#f7d6b8", hair: "#7b5fd1", shirt: "#ffd166", pants: "#3a0ca3", hairstyle: "long" },
+    "Leader Fern": { skin: "#e8b88a", hair: "#4f772d", shirt: "#90be6d", pants: "#283618", hairstyle: "long" },
+    "Leader Marina": { skin: "#ffe0c4", hair: "#48cae4", shirt: "#0096c7", pants: "#023e8a", hairstyle: "long" },
+    "Leader Blaze": { skin: "#c98f5f", hair: "#d62828", shirt: "#f77f00", pants: "#370617", hairstyle: "short" },
+    "Leader Glacia": { skin: "#f7d6b8", hair: "#edf2fb", shirt: "#a2d2ff", pants: "#5e60ce", hairstyle: "long" },
+};
+const DEFAULT_PAL = { skin: "#f0c8a0", hair: "#6b4226", shirt: "#888888", pants: "#444444", hairstyle: "short" };
+const palFor = (name) => PAL_BY_NAME[name] || DEFAULT_PAL;
+/* ============================================================
+   MAIN APP
+   ============================================================ */
+function rollEncounter(region) {
+    const pool = region.wildPool;
+    const r = Math.random();
+    if (r < 0.06 && pool.legendary) {
+        const leg = Array.isArray(pool.legendary) ? pick(pool.legendary) : pool.legendary;
+        return { speciesId: leg, hp: 5, legendary: true };
+    }
+    if (r < 0.30 && pool.evolved.length)
+        return { speciesId: pick(pool.evolved), hp: 4, legendary: false };
+    return { speciesId: pick(pool.common), hp: 3, legendary: false };
+}
+function CreatureQuestOverworld() {
+    var _a, _b;
+    const [screen, setScreen] = useState("loading"); // loading|profiles|create|world|battle|team|dex|shop
+    const [profiles, setProfiles] = useState([]);
+    const [p, setP] = useState(null);
+    const [walk, setWalk] = useState({ regionIdx: 0, x: 5, y: 8, facing: "down", interior: false });
+    const [battle, setBattle] = useState(null);
+    const [grownups, setGrownups] = useState(false);
+    const [storyRegion, setStoryRegion] = useState(null);
+    const [evolutions, setEvolutions] = useState([]);
+    const [menuOpen, setMenuOpen] = useState(false);
+    useEffect(() => {
+        (async () => {
+            const list = (await loadJSON("mco:profiles")) || [];
+            setProfiles(list);
+            setScreen("profiles");
+        })();
+    }, []);
+    const persist = (updated) => { setP(updated); saveJSON(`mco:save:${updated.id}`, updated); };
+    const update = (fn) => { if (p)
+        persist(fn(structuredClone(p))); };
+    const createProfile = async (name, heroIdx, starterId) => {
+        const prof = newProfile(name, heroIdx, starterId);
+        const list = [...profiles, { id: prof.id, name: prof.name, heroIdx, starterId }];
+        setProfiles(list);
+        await saveJSON("mco:profiles", list);
+        await saveJSON(`mco:save:${prof.id}`, prof);
+        setP(prof);
+        setWalk({ regionIdx: 0, ...REGIONS[0].spawn, facing: "down", interior: false });
+        setStoryRegion(0);
+        setScreen("world");
+    };
+    const openProfile = async (id) => {
+        const prof = await loadJSON(`mco:save:${id}`);
+        if (!prof)
+            return;
+        if (prof.daily.date !== todayStr())
+            prof.daily = { date: todayStr(), wins: 0, claimed: false };
+        persist(prof);
+        setWalk({ regionIdx: 0, ...REGIONS[0].spawn, facing: "down", interior: false });
+        setScreen("world");
+    };
+    const deleteProfile = async (id) => {
+        const list = profiles.filter((x) => x.id !== id);
+        setProfiles(list);
+        await saveJSON("mco:profiles", list);
+        try {
+            await window.storage.delete(`mco:save:${id}`);
+        }
+        catch (e) { }
+    };
+    const hero = p ? HEROES[p.heroIdx] : HEROES[0];
+    const hat = p ? (_a = SHOP_ITEMS.find((i) => i.id === p.equipped.heroHat)) === null || _a === void 0 ? void 0 : _a.emoji : null;
+    const creatureAcc = p ? (_b = SHOP_ITEMS.find((i) => i.id === p.equipped.creatureAcc)) === null || _b === void 0 ? void 0 : _b.emoji : null;
+    const active = p ? p.team.find((c) => c.uid === p.activeUid) || p.team[0] : null;
+    const travelTo = (regionIdx, fromSide) => {
+        const region = REGIONS[regionIdx];
+        let pos = { ...region.spawn };
+        region.map.forEach((row, y) => {
+            for (let x = 0; x < row.length; x++) {
+                if (fromSide === "west" && row[x] === "B")
+                    pos = { x: x + 1, y };
+                if (fromSide === "east" && row[x] === "E")
+                    pos = { x: x - 1, y };
+            }
+        });
+        if (!p.storySeen.includes(regionIdx)) {
+            setStoryRegion(regionIdx);
+            update((d) => { d.storySeen.push(regionIdx); return d; });
+        }
+        setWalk({ regionIdx, ...pos, facing: fromSide === "west" ? "right" : "left", interior: false });
+    };
+    const enterInterior = () => {
+        const region = REGIONS[walk.regionIdx];
+        if (!region.interior)
+            return;
+        // remember where we were so we can step back out below the door
+        setWalk((w) => ({ ...w, interior: true, returnX: w.x, returnY: w.y, ...region.interior.spawn, facing: "up", x: region.interior.spawn.x, y: region.interior.spawn.y }));
+    };
+    const exitInterior = () => {
+        setWalk((w) => ({ regionIdx: w.regionIdx, x: w.returnX, y: w.returnY + 1, facing: "down", interior: false }));
+    };
+    const healTeam = () => {
+        // "Healing" restores morale: small XP top-up isn't needed since battles persist,
+        // but we give a tiny coin-free pat and clear nothing harmful. Mainly a cozy stop.
+        playSound("win", p.settings.muted);
+    };
+    const startBattle = (setup) => {
+        update((d) => { if (!d.dexSeen.includes(setup.speciesId))
+            d.dexSeen.push(setup.speciesId); return d; });
+        setBattle({ id: newUid(), regionIdx: walk.regionIdx, setup });
+        setScreen("battle");
+    };
+    const finishBattle = (delta) => {
+        const evoQueue = [];
+        update((d) => {
+            d.coins += delta.coins;
+            d.gems += delta.gems;
+            d.timeSec += delta.timeSec;
+            d.totalQ += delta.totalQ;
+            d.totalCorrect += delta.totalCorrect;
+            for (const [k, s] of Object.entries(delta.factStats)) {
+                const cur = d.factStats[k] || { c: 0, w: 0 };
+                d.factStats[k] = { c: cur.c + s.c, w: cur.w + s.w };
+            }
+            const fighter = d.team.find((c) => c.uid === delta.fighterUid);
+            if (fighter && delta.xp > 0) {
+                fighter.xp += delta.xp;
+                let sp = SPECIES[fighter.speciesId];
+                let lvNow = levelOf(fighter.xp);
+                while (sp.evolvesTo && lvNow >= sp.evolveLv) {
+                    evoQueue.push({ uid: fighter.uid, fromId: sp.id, toId: sp.evolvesTo });
+                    fighter.speciesId = sp.evolvesTo;
+                    if (!d.dexSeen.includes(sp.evolvesTo))
+                        d.dexSeen.push(sp.evolvesTo);
+                    sp = SPECIES[fighter.speciesId];
+                }
+            }
+            if (delta.caught) {
+                const same = d.team.find((c) => c.speciesId === delta.caught);
+                if (same)
+                    same.xp += 3;
+                else
+                    d.team.push({ uid: newUid(), speciesId: delta.caught, xp: 0 });
+            }
+            if (delta.won) {
+                if (delta.trainerKey && !d.defeated.includes(delta.trainerKey))
+                    d.defeated.push(delta.trainerKey);
+                if (delta.badgeRegion !== undefined && !d.badges.includes(delta.badgeRegion))
+                    d.badges.push(delta.badgeRegion);
+                if (d.daily.date !== todayStr())
+                    d.daily = { date: todayStr(), wins: 0, claimed: false };
+                d.daily.wins += 1;
+                if (d.streak.last !== todayStr()) {
+                    const y = new Date();
+                    y.setDate(y.getDate() - 1);
+                    d.streak.count = d.streak.last === y.toDateString() ? d.streak.count + 1 : 1;
+                    d.streak.last = todayStr();
+                }
+            }
+            return d;
+        });
+        if (evoQueue.length)
+            setTimeout(() => setEvolutions(evoQueue), 600);
+    };
+    return (React.createElement("div", { style: { minHeight: "100vh", fontFamily: '"Comic Sans MS","Chalkboard SE","Baloo 2","Segoe UI Rounded",sans-serif', background: "linear-gradient(180deg,#8ed6ff 0%,#d9f6ff 100%)" } },
+        React.createElement("style", null, `
+        @keyframes bounce { 0%,100%{transform:translateY(0)} 50%{transform:translateY(-12px)} }
+        @keyframes hop { 0%,100%{transform:translateY(0)} 50%{transform:translateY(-22%)} }
+        @keyframes wobble { 0%,100%{transform:rotate(-4deg)} 50%{transform:rotate(4deg)} }
+        @keyframes shake { 0%,100%{transform:translateX(0)} 20%{transform:translateX(-10px)} 40%{transform:translateX(10px)} 60%{transform:translateX(-7px)} 80%{transform:translateX(7px)} }
+        @keyframes pop { 0%{transform:scale(0)} 70%{transform:scale(1.15)} 100%{transform:scale(1)} }
+        @keyframes confetti { 0%{transform:translateY(-10vh) rotate(0)} 100%{transform:translateY(110vh) rotate(720deg)} }
+        @keyframes ballShake { 0%,100%{transform:rotate(0)} 25%{transform:rotate(-20deg)} 75%{transform:rotate(20deg)} }
+        @keyframes glow { 0%,100%{filter:brightness(1)} 50%{filter:brightness(2) drop-shadow(0 0 18px #fff)} }
+        @keyframes grassRustle { 0%,100%{transform:skewX(0)} 50%{transform:skewX(8deg)} }
+        @keyframes waterFlow { 0%,100%{filter:brightness(1)} 50%{filter:brightness(1.15)} }
+        @keyframes alertPop { 0%{transform:scale(0) translateY(0)} 60%{transform:scale(1.4) translateY(-6px)} 100%{transform:scale(1) translateY(0)} }
+        @keyframes idleBob { 0%,49.9%{transform:translateY(0)} 50%,100%{transform:translateY(-5%)} }
+        .idleBob { animation: idleBob 1.3s steps(1) infinite; }
+        .bouncy { animation: bounce 1.6s ease-in-out infinite; }
+        .wobbly { animation: wobble 2.2s ease-in-out infinite; }
+        .shaking { animation: shake .45s ease; }
+        .popIn { animation: pop .35s ease; }
+        .ballShake { animation: ballShake .5s ease 3; }
+        .glowing { animation: glow 1s ease-in-out 3; }
+        .grass { animation: grassRustle 2.4s ease-in-out infinite; display:inline-block; }
+        .water { animation: waterFlow 2.6s ease-in-out infinite; }
+        .alert { animation: alertPop .5s ease; }
+        .bigbtn:active { transform: translateY(3px); }
+        .bigbtn:focus-visible { outline: 4px solid #1d3557; outline-offset: 2px; }
+        .dot { width: 24px; height: 24px; border-radius: 50%; }
+        @media (prefers-reduced-motion: reduce) { .bouncy,.wobbly,.shaking,.popIn,.ballShake,.glowing,.grass,.water,.alert,.idleBob { animation: none !important; } }
+      `),
+        screen === "loading" && React.createElement("div", { style: { textAlign: "center", paddingTop: 120, fontSize: 60 }, className: "bouncy" }, "\u2B50"),
+        screen === "profiles" && React.createElement(ProfilesScreen, { profiles: profiles, onOpen: openProfile, onCreate: () => setScreen("create"), onDelete: deleteProfile }),
+        screen === "create" && React.createElement(CreateProfileScreen, { onCreate: createProfile, onBack: () => setScreen("profiles"), canBack: profiles.length > 0 }),
+        screen === "world" && p && storyRegion === null && (React.createElement(OverworldScreen, { p: p, hero: hero, hat: hat, active: active, walk: walk, setWalk: setWalk, onTravel: travelTo, onBattle: startBattle, onMenu: () => setMenuOpen(true), onOpenShop: () => setScreen("shop"), onEnterInterior: enterInterior, onExitInterior: exitInterior, onHeal: healTeam })),
+        screen === "team" && p && (React.createElement(TeamScreen, { p: p, creatureAcc: creatureAcc, onBack: () => setScreen("world"), onSetActive: (uid) => { playSound("click", p.settings.muted); update((d) => { d.activeUid = uid; return d; }); } })),
+        screen === "dex" && p && React.createElement(DexScreen, { p: p, onBack: () => setScreen("world") }),
+        screen === "shop" && p && (React.createElement(ShopScreen, { p: p, hero: hero, active: active, onBack: () => setScreen("world"), onBuy: (item) => { playSound("coin", p.settings.muted); update((d) => { d.coins -= item.price; d.inventory.push(item.id); d.equipped[item.slot] = item.id; return d; }); }, onEquip: (item) => update((d) => { d.equipped[item.slot] = d.equipped[item.slot] === item.id ? null : item.id; return d; }) })),
+        screen === "battle" && p && battle && (React.createElement(BattleScreen, { key: battle.id, p: p, hero: hero, hat: hat, creatureAcc: creatureAcc, regionIdx: battle.regionIdx, setup: battle.setup, onFinish: finishBattle, onExit: () => setScreen("world") })),
+        storyRegion !== null && React.createElement(StoryIntro, { region: REGIONS[storyRegion], onClose: () => setStoryRegion(null) }),
+        evolutions.length > 0 && p && (React.createElement(EvolutionModal, { evo: evolutions[0], muted: p.settings.muted, onClose: () => setEvolutions((q) => q.slice(1)) })),
+        menuOpen && p && (React.createElement(MenuOverlay, { p: p, onClose: () => setMenuOpen(false), onTeam: () => { setMenuOpen(false); setScreen("team"); }, onDex: () => { setMenuOpen(false); setScreen("dex"); }, onShop: () => { setMenuOpen(false); setScreen("shop"); }, onGrownups: () => { setMenuOpen(false); setGrownups(true); }, onSwitch: () => { setMenuOpen(false); setP(null); setScreen("profiles"); }, onClaimDaily: () => { playSound("win", p.settings.muted); update((d) => { d.daily.claimed = true; d.gems += 3; return d; }); }, onToggleMute: () => update((d) => { d.settings.muted = !d.settings.muted; return d; }) })),
+        grownups && p && (React.createElement(GrownupsPanel, { p: p, onClose: () => setGrownups(false), setPractice: (fn) => update((d) => { d.settings.practice = fn(d.settings.practice); return d; }), onReset: () => update((d) => {
+                const starter = STARTERS.find((s) => d.team.some((c) => c.speciesId === s)) || "f1";
+                const fresh = newProfile(d.name, d.heroIdx, starter);
+                fresh.id = d.id;
+                return fresh;
+            }) }))));
+}
+/* ============================================================
+   OVERWORLD — tile map, walking, NPCs, encounters
+   ============================================================ */
+const TILE_EMOJI = {
+    T: "🌳", Y: "🌲", "^": "🪨", F: "🌸",
+    S: "🏪", G: "🏟️", H: "💗", E: "🪧", B: "🪧",
+    D: "💗", P: "🪴", M: "🟫",
+};
+// which interior-tile chars are NPC-like (the nurse)
+const INTERIOR_BLOCKED = new Set(["#", "P", "D"]);
+function OverworldScreen({ p, hero, hat, active, walk, setWalk, onTravel, onBattle, onMenu, onOpenShop, onEnterInterior, onExitInterior, onHeal }) {
+    const inInterior = !!walk.interior;
+    const region = REGIONS[walk.regionIdx];
+    const map = inInterior ? region.interior.map : region.map;
+    const rows = map.length, cols = map[0].length;
+    const muted = p.settings.muted;
+    const [dialogue, setDialogue] = useState(null);
+    const [npcFacing, setNpcFacing] = useState({});
+    const [toast, setToast] = useState(null);
+    const [alertPos, setAlertPos] = useState(null);
+    const [stepFrame, setStepFrame] = useState(false);
+    const busyRef = useRef(false);
+    const holdRef = useRef(null);
+    const walkRef = useRef(walk);
+    walkRef.current = walk;
+    const activeSp = active ? SPECIES[active.speciesId] : null;
+    const tileAt = (x, y) => (y >= 0 && y < rows && x >= 0 && x < cols ? map[y][x] : (inInterior ? "#" : "T"));
+    useEffect(() => { setNpcFacing({}); }, [walk.regionIdx, walk.interior]);
+    const showToast = (text) => {
+        setToast(text);
+        setTimeout(() => setToast((t) => (t === text ? null : t)), 2400);
+    };
+    const OPPOSITE = { up: "down", down: "up", left: "right", right: "left" };
+    const interact = (ch, playerFacing) => {
+        playSound("bump", muted);
+        if (NPC_CHARS.has(ch) || TRAINER_CHARS.has(ch) || ch === "C" || ch === "D") {
+            setNpcFacing((f) => ({ ...f, [ch]: OPPOSITE[playerFacing] || "down" }));
+        }
+        if (ch === "D") { // healer nurse
+            onHeal();
+            const nurse = region.interior.healer;
+            setDialogue({ emoji: nurse.emoji, name: nurse.name, idx: 0, heal: true,
+                lines: [`Welcome! Let's get your team feeling fresh.`, `✨ All done! Your creatures are full of energy again. Come back any time!`] });
+            return;
+        }
+        if (NPC_CHARS.has(ch)) {
+            const npc = region.npcs[ch];
+            if (npc)
+                setDialogue({ ...npc, idx: 0 });
+            return;
+        }
+        if (ch === "S") {
+            setDialogue({ emoji: "🏪", name: "Shopkeeper", lines: ["Welcome to the Trainer Shop!", "__SHOP__"], idx: 0, shop: true });
+            return;
+        }
+        if (ch === "H") { // healing center door
+            playSound("encounter", muted);
+            onEnterInterior();
+            return;
+        }
+        if (ch === "G" || ch === "C") {
+            const g = region.gym;
+            const speciesId = g.species || pick(["fL", "lL", "wL"]);
+            setDialogue({
+                emoji: g.trainerEmoji, name: g.trainer, idx: 0,
+                lines: region.tower
+                    ? [`So... you made it to the top, ${p.name}.`, "My LEGENDARY creature and I accept your challenge!"]
+                    : [`Welcome to my Gym, ${p.name}!`, `Beat my ${SPECIES[speciesId].name} and the ${g.badgeName} is yours!`],
+                battle: { kind: "gym", trainer: g.trainer, trainerEmoji: g.trainerEmoji, speciesId, hp: g.hp, badge: g.badge, badgeName: g.badgeName, badgeRegion: walk.regionIdx },
+            });
+            return;
+        }
+        if (TRAINER_CHARS.has(ch)) {
+            const key = `${walk.regionIdx}-${ch}`;
+            if (p.defeated.includes(key))
+                return;
+            const t = region.tower[ch];
+            setDialogue({
+                emoji: t.trainerEmoji, name: t.trainer, idx: 0,
+                lines: ["You shall not pass... unless you beat me!"],
+                battle: { kind: "trainer", trainer: t.trainer, trainerEmoji: t.trainerEmoji, speciesId: t.species, hp: t.hp, trainerKey: key },
+            });
+            return;
+        }
+    };
+    const move = (dx, dy, facing) => {
+        if (busyRef.current || dialogue || alertPos)
+            return;
+        const w = walkRef.current;
+        const nx = w.x + dx, ny = w.y + dy;
+        const ch = tileAt(nx, ny);
+        if (w.facing !== facing)
+            setWalk({ ...w, facing });
+        // INTERIOR logic
+        if (inInterior) {
+            if (ch === "M") {
+                playSound("encounter", muted);
+                onExitInterior();
+                return;
+            }
+            if (INTERIOR_BLOCKED.has(ch)) {
+                if (ch === "D")
+                    interact("D", facing);
+                else
+                    playSound("bump", muted);
+                return;
+            }
+            busyRef.current = true;
+            playSound("step", muted);
+            setStepFrame(true);
+            setWalk({ ...w, x: nx, y: ny, facing });
+            setTimeout(() => { busyRef.current = false; setStepFrame(false); }, 150);
+            return;
+        }
+        // OVERWORLD logic
+        if (ch === "E" || ch === "B") {
+            const goingEast = ch === "E";
+            const targetRegion = w.regionIdx + (goingEast ? 1 : -1);
+            if (targetRegion < 0 || targetRegion >= REGIONS.length)
+                return;
+            if (goingEast && !p.settings.practice.unlockAll && !p.badges.includes(w.regionIdx)) {
+                playSound("bump", muted);
+                showToast(`🚧 Earn the ${region.gym.badge} ${region.gym.badgeName} from this region's Gym first!`);
+                return;
+            }
+            playSound("encounter", muted);
+            onTravel(targetRegion, goingEast ? "west" : "east");
+            return;
+        }
+        const trainerGone = TRAINER_CHARS.has(ch) && p.defeated.includes(`${w.regionIdx}-${ch}`);
+        const interactive = NPC_CHARS.has(ch) || TRAINER_CHARS.has(ch) || ch === "G" || ch === "S" || ch === "C" || ch === "H";
+        if ((BLOCKED.has(ch) || interactive) && !trainerGone) {
+            if (BLOCKED.has(ch))
+                playSound("bump", muted);
+            else
+                interact(ch, facing);
+            return;
+        }
+        busyRef.current = true;
+        playSound("step", muted);
+        setStepFrame(true);
+        setWalk({ regionIdx: w.regionIdx, x: nx, y: ny, facing });
+        setTimeout(() => {
+            busyRef.current = false;
+            setStepFrame(false);
+            if (tileAt(nx, ny) === "," && Math.random() < 0.20) {
+                playSound("encounter", muted);
+                setAlertPos({ x: nx, y: ny });
+                setTimeout(() => {
+                    setAlertPos(null);
+                    const e = rollEncounter(region);
+                    onBattle({ kind: "wild", speciesId: e.speciesId, hp: e.hp, legendary: e.legendary });
+                }, 700);
+            }
+        }, 150);
+    };
+    const moveRef = useRef(move);
+    moveRef.current = move;
+    useEffect(() => {
+        const onKey = (e) => {
+            const k = e.key.toLowerCase();
+            if (["arrowup", "arrowdown", "arrowleft", "arrowright", "w", "a", "s", "d", " "].includes(k))
+                e.preventDefault();
+            if (k === "arrowup" || k === "w")
+                moveRef.current(0, -1, "up");
+            if (k === "arrowdown" || k === "s")
+                moveRef.current(0, 1, "down");
+            if (k === "arrowleft" || k === "a")
+                moveRef.current(-1, 0, "left");
+            if (k === "arrowright" || k === "d")
+                moveRef.current(1, 0, "right");
+        };
+        window.addEventListener("keydown", onKey);
+        return () => window.removeEventListener("keydown", onKey);
+    }, []);
+    const padStart = (dx, dy, facing) => {
+        moveRef.current(dx, dy, facing);
+        clearInterval(holdRef.current);
+        holdRef.current = setInterval(() => moveRef.current(dx, dy, facing), 190);
+    };
+    const padEnd = () => clearInterval(holdRef.current);
+    useEffect(() => () => clearInterval(holdRef.current), []);
+    const advanceDialogue = () => {
+        playSound("click", muted);
+        setDialogue((d) => {
+            if (!d)
+                return null;
+            if (d.idx + 1 < d.lines.length && d.lines[d.idx + 1] !== "__SHOP__")
+                return { ...d, idx: d.idx + 1 };
+            if (d.battle) {
+                setTimeout(() => onBattle(d.battle), 150);
+                return null;
+            }
+            if (d.shop) {
+                setTimeout(() => onOpenShop(), 150);
+                return null;
+            }
+            return null;
+        });
+    };
+    /* ---- CAMERA: compute the visible window centered on the hero ---- */
+    const viewW = Math.min(VIEW_W, cols);
+    const viewH = Math.min(VIEW_H, rows);
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    const camX = clamp(walk.x - Math.floor(viewW / 2), 0, cols - viewW);
+    const camY = clamp(walk.y - Math.floor(viewH / 2), 0, rows - viewH);
+    const intFloor = inInterior ? region.interior.floor : null;
+    const intWall = inInterior ? region.interior.wall : null;
+    const renderTile = (x, y) => {
+        var _a, _b, _c, _d;
+        const ch = tileAt(x, y);
+        const trainerGone = TRAINER_CHARS.has(ch) && p.defeated.includes(`${walk.regionIdx}-${ch}`);
+        const isGrass = ch === ",";
+        const isWater = ch === "W";
+        let bg = inInterior ? intFloor : region.ground;
+        if (isGrass)
+            bg = region.grassTile;
+        if (isWater)
+            bg = "#5bc0eb";
+        if (ch === "#")
+            bg = inInterior ? intWall : "#9a86d6";
+        if (inInterior && ch === "M")
+            bg = "#caa472";
+        let content = null, person = null;
+        if (!trainerGone) {
+            if (ch === "D")
+                person = palFor(((_b = (_a = region.interior) === null || _a === void 0 ? void 0 : _a.healer) === null || _b === void 0 ? void 0 : _b.name) || "");
+            else if (NPC_CHARS.has(ch))
+                person = palFor((_c = region.npcs[ch]) === null || _c === void 0 ? void 0 : _c.name);
+            else if (TRAINER_CHARS.has(ch))
+                person = palFor((_d = region.tower[ch]) === null || _d === void 0 ? void 0 : _d.trainer);
+            else if (ch === "C")
+                person = palFor(region.gym.trainer);
+            else
+                content = TILE_EMOJI[ch] || (isGrass ? "🌿" : isWater ? "〰️" : null);
+        }
+        return (React.createElement("div", { key: `${x}-${y}`, className: isWater ? "water" : "", style: { aspectRatio: "1", background: bg, display: "flex", alignItems: "flex-end", justifyContent: "center", fontSize: "min(7vw, 40px)", boxShadow: "inset 0 0 0 1px rgba(0,0,0,.04)" } }, person
+            ? React.createElement("div", { className: "idleBob", style: { width: "82%", animationDelay: `${((x * 7 + y * 13) % 7) * 0.19}s` } },
+                React.createElement(PixelPerson, { palette: person, dir: ch === "D" ? "down" : (npcFacing[ch] || "down") }))
+            : content && React.createElement("span", { className: isGrass ? "grass" : "", style: { alignSelf: "center" } }, content)));
+    };
+    const cells = [];
+    for (let y = camY; y < camY + viewH; y++)
+        for (let x = camX; x < camX + viewW; x++)
+            cells.push(renderTile(x, y));
+    const tilePctX = 100 / viewW, tilePctY = 100 / viewH;
+    const heroLeft = (walk.x - camX) * tilePctX;
+    const heroTop = (walk.y - camY) * tilePctY;
+    return (React.createElement("div", { style: { minHeight: "100vh", background: inInterior ? "#2b2440" : region.sky, paddingBottom: 12 } },
+        React.createElement("div", { style: { maxWidth: 560, margin: "0 auto", padding: "8px 8px 0" } },
+            React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 6 } },
+                React.createElement("div", { style: { fontWeight: 900, color: "#1d3557", fontSize: 16, background: "rgba(255,255,255,.9)", borderRadius: 999, padding: "5px 12px" } },
+                    inInterior ? "💗 Healing Center" : React.createElement(React.Fragment, null,
+                        region.icon,
+                        " ",
+                        region.name),
+                    (() => {
+                        const d = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] }[walk.facing];
+                        const fch = tileAt(walk.x + d[0], walk.y + d[1]);
+                        return React.createElement("span", { style: { fontSize: 11, marginLeft: 6, color: "#999" } },
+                            "[facing:",
+                            fch,
+                            "]");
+                    })()),
+                React.createElement("div", { style: { display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" } },
+                    React.createElement("span", { style: { background: "rgba(255,255,255,.9)", borderRadius: 999, padding: "4px 10px", fontWeight: 900, fontSize: 14 } },
+                        "\uD83E\uDE99 ",
+                        p.coins),
+                    React.createElement("span", { style: { background: "rgba(255,255,255,.9)", borderRadius: 999, padding: "4px 10px", fontWeight: 900, fontSize: 14 } },
+                        "\uD83D\uDC8E ",
+                        p.gems),
+                    React.createElement("button", { onClick: () => onMenu(), style: { background: "#1d3557", color: "#fff", border: "none", borderRadius: 999, padding: "6px 14px", fontWeight: 900, fontSize: 15, cursor: "pointer", fontFamily: "inherit" } }, "\u2630"))),
+            React.createElement("div", { style: { position: "relative", marginTop: 8, borderRadius: 16, overflow: "hidden", boxShadow: "0 8px 0 rgba(0,0,0,.15)", userSelect: "none", touchAction: "none", border: "4px solid rgba(255,255,255,.5)" } },
+                React.createElement("div", { style: { display: "grid", gridTemplateColumns: `repeat(${viewW},1fr)`, width: "100%" } }, cells),
+                React.createElement("div", { style: {
+                        position: "absolute", left: `${heroLeft}%`, top: `${heroTop}%`,
+                        width: `${tilePctX}%`, height: `${tilePctY}%`,
+                        display: "flex", alignItems: "center", justifyContent: "center",
+                        transition: "left .15s linear, top .15s linear", pointerEvents: "none", zIndex: 5,
+                    } },
+                    React.createElement(PixelPerson, { palette: hero.palette, dir: walk.facing, frame: stepFrame ? 1 : 0, hat: hat, style: { width: "84%", filter: "drop-shadow(0 2px 1px rgba(0,0,0,.25))" } })),
+                alertPos && (React.createElement("div", { className: "alert", style: {
+                        position: "absolute", left: `${(alertPos.x - camX) * tilePctX}%`, top: `${(alertPos.y - camY - 0.8) * tilePctY}%`,
+                        width: `${tilePctX}%`, textAlign: "center", fontSize: "min(8vw,44px)", zIndex: 6, fontWeight: 900,
+                    } }, "\u2757")),
+                toast && (React.createElement("div", { className: "popIn", style: { position: "absolute", left: "50%", bottom: 10, transform: "translateX(-50%)", background: "rgba(29,53,87,.94)", color: "#fff", borderRadius: 14, padding: "8px 16px", fontWeight: 900, fontSize: 13, zIndex: 8, width: "max-content", maxWidth: "92%", textAlign: "center" } }, toast)),
+                dialogue && (React.createElement("div", { style: { position: "absolute", left: 8, right: 8, bottom: 8, background: "rgba(255,255,255,.97)", border: "4px solid #1d3557", borderRadius: 16, padding: "10px 14px", zIndex: 9 } },
+                    React.createElement("div", { style: { display: "flex", alignItems: "center", gap: 6, fontWeight: 900, color: "#1d3557", fontSize: 15 } },
+                        PAL_BY_NAME[dialogue.name]
+                            ? React.createElement(PixelPerson, { palette: PAL_BY_NAME[dialogue.name], size: 22 })
+                            : React.createElement("span", { style: { fontSize: 22 } }, dialogue.emoji),
+                        " ",
+                        dialogue.name),
+                    React.createElement("div", { style: { fontWeight: 800, color: "#333", fontSize: 16, margin: "4px 0 8px" } }, dialogue.lines[dialogue.idx]),
+                    React.createElement("div", { style: { display: "flex", gap: 8, justifyContent: "flex-end" } },
+                        React.createElement(BigButton, { color: "#eee", style: { fontSize: 14, padding: "6px 14px" }, onClick: () => setDialogue(null) }, dialogue.idx === dialogue.lines.length - 1 ? "Okay 👍" : "Bye 👋"),
+                        dialogue.idx < dialogue.lines.length - 1 || dialogue.battle || dialogue.shop ? (React.createElement(BigButton, { color: dialogue.battle && dialogue.idx === dialogue.lines.length - 1 ? "#ffd166" : "#7ed957", style: { fontSize: 14, padding: "6px 14px" }, onClick: advanceDialogue }, dialogue.battle && dialogue.idx === dialogue.lines.length - 1 ? "⚔️ Battle!" :
+                            dialogue.shop && dialogue.idx === 0 ? "🛍️ Shop!" : "Next ▶")) : null)))),
+            activeSp && !inInterior && (React.createElement("div", { style: { display: "flex", alignItems: "center", justifyContent: "center", gap: 6, marginTop: 8, background: "rgba(255,255,255,.85)", borderRadius: 14, padding: "5px 12px", fontWeight: 900, color: "#1d3557", fontSize: 14 } },
+                React.createElement(Sprite, { emoji: activeSp.emoji, size: 26, className: "wobbly", sparkle: activeSp.rarity === "legendary" }),
+                activeSp.name,
+                " Lv.",
+                levelOf(active.xp),
+                " ",
+                React.createElement("span", { style: { color: "#2a6f97", fontWeight: 800, fontSize: 12 } }, "\u00B7 follows you"))),
+            React.createElement("div", { style: { display: "flex", justifyContent: "center", marginTop: 10 } },
+                React.createElement("div", { style: { display: "grid", gridTemplateColumns: "repeat(3, 64px)", gridTemplateRows: "repeat(3, 64px)", gap: 5 } },
+                    React.createElement("div", null),
+                    React.createElement(PadBtn, { label: "\u25B2", onStart: () => padStart(0, -1, "up"), onEnd: padEnd }),
+                    React.createElement("div", null),
+                    React.createElement(PadBtn, { label: "\u25C0", onStart: () => padStart(-1, 0, "left"), onEnd: padEnd }),
+                    React.createElement("div", { style: { display: "flex", alignItems: "center", justifyContent: "center", fontSize: 22 } }, "\uD83E\uDDED"),
+                    React.createElement(PadBtn, { label: "\u25B6", onStart: () => padStart(1, 0, "right"), onEnd: padEnd }),
+                    React.createElement("div", null),
+                    React.createElement(PadBtn, { label: "\u25BC", onStart: () => padStart(0, 1, "down"), onEnd: padEnd }),
+                    React.createElement("div", null))),
+            React.createElement("p", { style: { textAlign: "center", fontWeight: 800, color: inInterior ? "#cdbff0" : "#2a6f97", fontSize: 13, margin: "8px 0 0" } }, inInterior
+                ? "Talk to the nurse 💗 to heal · step on the brown mat 🟫 to leave"
+                : "Arrow keys or D-pad to walk · 🌿 grass = wild creatures · 💗 = heal · 🏪 = shop · 🏟️ = gym"))));
+}
+function PadBtn({ label, onStart, onEnd }) {
+    return (React.createElement("button", { onPointerDown: (e) => { e.preventDefault(); onStart(); }, onPointerUp: onEnd, onPointerLeave: onEnd, onPointerCancel: onEnd, style: { background: "#1d3557", color: "#fff", border: "none", borderRadius: 14, fontSize: 26, fontWeight: 900, cursor: "pointer", boxShadow: "0 4px 0 rgba(0,0,0,.25)", fontFamily: "inherit", touchAction: "none" } }, label));
+}
+/* ---------- Menu overlay ---------- */
+function MenuOverlay({ p, onClose, onTeam, onDex, onShop, onGrownups, onSwitch, onClaimDaily, onToggleMute }) {
+    const item = { width: "100%", textAlign: "left", background: "#f2f6ff", border: "none", borderRadius: 14, padding: "12px 16px", fontWeight: 900, fontSize: 18, color: "#1d3557", cursor: "pointer", fontFamily: "inherit" };
+    return (React.createElement("div", { style: { position: "fixed", inset: 0, background: "rgba(20,30,60,.55)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16, zIndex: 50 }, onClick: onClose },
+        React.createElement("div", { className: "popIn", style: { background: "#fff", borderRadius: 22, padding: 18, width: "100%", maxWidth: 360, boxShadow: "0 10px 30px rgba(0,0,0,.3)", display: "flex", flexDirection: "column", gap: 8 }, onClick: (e) => e.stopPropagation() },
+            React.createElement("h2", { style: { margin: "0 0 4px", color: "#1d3557", textAlign: "center" } }, "\u2630 Menu"),
+            React.createElement("div", { style: { background: "#fff8d6", borderRadius: 14, padding: "10px 14px", fontWeight: 900, color: "#7a5c00", fontSize: 15, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 } },
+                React.createElement("span", null,
+                    "\uD83D\uDCDC Win 2 battles today: ",
+                    Math.min(p.daily.wins, 2),
+                    "/2"),
+                p.daily.wins >= 2 && !p.daily.claimed
+                    ? React.createElement(BigButton, { color: "#ffd166", style: { fontSize: 13, padding: "6px 12px" }, onClick: onClaimDaily }, "+3 \uD83D\uDC8E")
+                    : p.daily.claimed ? React.createElement("span", null, "\u2705") : React.createElement("span", { style: { fontSize: 13 } }, "\u2192 3 \uD83D\uDC8E")),
+            React.createElement("button", { style: item, onClick: onTeam },
+                "\uD83C\uDF92 Team (",
+                p.team.length,
+                " creatures)"),
+            React.createElement("button", { style: item, onClick: onDex }, "\uD83D\uDCD5 Creature Dex"),
+            React.createElement("button", { style: item, onClick: onShop }, "\uD83D\uDECD\uFE0F Trainer Shop"),
+            React.createElement("button", { style: item, onClick: onToggleMute }, p.settings.muted ? "🔇 Sound: off" : "🔊 Sound: on"),
+            React.createElement("button", { style: item, onClick: onGrownups }, "\uD83D\uDD12 Grown-ups area"),
+            React.createElement("button", { style: item, onClick: onSwitch }, "\uD83D\uDC65 Switch trainer"),
+            React.createElement(BigButton, { color: "#7ed957", style: { fontSize: 17 }, onClick: onClose }, "Back to the world \uD83D\uDDFA\uFE0F"))));
+}
+/* ---------- Profiles & creation ---------- */
+function ProfilesScreen({ profiles, onOpen, onCreate, onDelete }) {
+    const [confirmDel, setConfirmDel] = useState(null);
+    return (React.createElement("div", { style: { maxWidth: 640, margin: "0 auto", padding: "40px 16px", textAlign: "center" } },
+        React.createElement("div", { className: "bouncy", style: { fontSize: 70 } }, "\u2B50"),
+        React.createElement("h1", { style: { fontSize: 40, margin: "4px 0", color: "#1d3557", textShadow: "0 3px 0 #fff" } }, "Math Creature Quest"),
+        React.createElement("h2", { style: { fontSize: 21, color: "#2a6f97" } }, "Who is exploring today?"),
+        React.createElement("div", { style: { display: "flex", gap: 14, justifyContent: "center", flexWrap: "wrap", marginTop: 10 } },
+            profiles.map((pr) => {
+                var _a;
+                return (React.createElement("div", { key: pr.id, style: { background: "rgba(255,255,255,.9)", borderRadius: 20, padding: 14, width: 130, boxShadow: "0 4px 0 rgba(0,0,0,.12)", position: "relative" } },
+                    React.createElement("button", { onClick: () => onOpen(pr.id), style: { background: "none", border: "none", cursor: "pointer", fontFamily: "inherit" } },
+                        React.createElement("div", { style: { display: "flex", justifyContent: "center" } },
+                            React.createElement(PixelPerson, { palette: HEROES[pr.heroIdx].palette, size: 42 })),
+                        React.createElement("div", { style: { fontSize: 28 } }, ((_a = SPECIES[pr.starterId]) === null || _a === void 0 ? void 0 : _a.emoji) || "⭐"),
+                        React.createElement("div", { style: { fontWeight: 900, fontSize: 18, color: "#1d3557" } }, pr.name)),
+                    React.createElement("button", { onClick: () => { if (confirmDel === pr.id) {
+                            onDelete(pr.id);
+                            setConfirmDel(null);
+                        }
+                        else
+                            setConfirmDel(pr.id); }, style: { position: "absolute", top: 6, right: 6, background: confirmDel === pr.id ? "#e2574c" : "#eee", color: confirmDel === pr.id ? "#fff" : "#777", border: "none", borderRadius: 999, fontSize: 12, fontWeight: 900, padding: "3px 8px", cursor: "pointer", fontFamily: "inherit" } }, confirmDel === pr.id ? "Sure?" : "✕")));
+            }),
+            profiles.length < 6 && (React.createElement("button", { onClick: onCreate, style: { background: "rgba(255,255,255,.7)", border: "4px dashed #2a6f97", borderRadius: 20, padding: 14, width: 130, cursor: "pointer", fontFamily: "inherit" } },
+                React.createElement("div", { style: { fontSize: 48 } }, "\u2795"),
+                React.createElement("div", { style: { fontWeight: 900, fontSize: 17, color: "#2a6f97" } }, "New trainer")))),
+        React.createElement("p", { style: { marginTop: 24, fontWeight: 800, color: "#2a6f97", fontSize: 15 } }, "Progress is saved on this device for each trainer.")));
+}
+function CreateProfileScreen({ onCreate, onBack, canBack }) {
+    const [name, setName] = useState("");
+    const [heroIdx, setHeroIdx] = useState(0);
+    const [starterId, setStarterId] = useState(null);
+    const card = (selected) => ({
+        fontSize: 44, padding: "10px 14px", borderRadius: 18, cursor: "pointer",
+        border: selected ? "5px solid #ff7b54" : "5px solid transparent",
+        background: selected ? "#fff3d6" : "rgba(255,255,255,.8)",
+        boxShadow: "0 4px 0 rgba(0,0,0,.12)", fontFamily: "inherit",
+    });
+    return (React.createElement("div", { style: { maxWidth: 760, margin: "0 auto", padding: "28px 16px", textAlign: "center" } },
+        React.createElement("h1", { style: { fontSize: 32, color: "#1d3557", textShadow: "0 2px 0 #fff" } }, "Become a creature trainer!"),
+        React.createElement("input", { value: name, onChange: (e) => setName(e.target.value.slice(0, 12)), placeholder: "Type your name", style: { fontSize: 24, fontWeight: 900, padding: "10px 16px", borderRadius: 16, border: "4px solid #1d3557", fontFamily: "inherit", textAlign: "center", width: 260, maxWidth: "90%" } }),
+        React.createElement("h2", { style: { fontSize: 22, color: "#1d3557", margin: "16px 0 8px" } }, "Choose your trainer"),
+        React.createElement("div", { style: { display: "flex", gap: 12, justifyContent: "center", flexWrap: "wrap" } }, HEROES.map((h, i) => (React.createElement("button", { key: h.name, onClick: () => setHeroIdx(i), style: card(heroIdx === i) },
+            React.createElement("div", { style: { display: "flex", justifyContent: "center" }, className: heroIdx === i ? "bouncy" : "" },
+                React.createElement(PixelPerson, { palette: h.palette, size: 46 })),
+            React.createElement("div", { style: { fontSize: 16, fontWeight: 900, color: "#333" } }, h.name))))),
+        React.createElement("h2", { style: { fontSize: 23, color: "#1d3557", margin: "18px 0 4px" } }, "\uD83E\uDDEA Professor Maple: \"Pick your FIRST creature!\""),
+        React.createElement("p", { style: { fontWeight: 800, color: "#2a6f97", margin: "0 0 8px" } }, "\uD83D\uDD25 beats \uD83C\uDF3F \u00B7 \uD83C\uDF3F beats \uD83D\uDCA7 \u00B7 \uD83D\uDCA7 beats \uD83D\uDD25"),
+        React.createElement("div", { style: { display: "flex", gap: 12, justifyContent: "center", flexWrap: "wrap" } }, STARTERS.map((sid) => {
+            const sp = SPECIES[sid];
+            return (React.createElement("button", { key: sid, onClick: () => setStarterId(sid), style: { ...card(starterId === sid), width: 150 } },
+                React.createElement("div", { className: starterId === sid ? "bouncy" : "" }, sp.emoji),
+                React.createElement("div", { style: { fontSize: 17, fontWeight: 900, color: "#333" } }, sp.name),
+                React.createElement("div", { style: { marginTop: 4 } },
+                    React.createElement(TypeBadge, { type: sp.type }))));
+        })),
+        React.createElement("div", { style: { marginTop: 26, display: "flex", gap: 12, justifyContent: "center" } },
+            canBack && React.createElement(BigButton, { color: "#eee", onClick: onBack, style: { fontSize: 20 } }, "\u2B05\uFE0F Back"),
+            React.createElement(BigButton, { color: "#7ed957", disabled: !starterId, onClick: () => onCreate(name.trim() || "Trainer", heroIdx, starterId), style: { fontSize: 26, padding: "16px 40px" } }, "Start exploring! \uD83D\uDE80"))));
+}
+/* ---------- Story intro ---------- */
+function StoryIntro({ region, onClose }) {
+    return (React.createElement("div", { style: { position: "fixed", inset: 0, background: "rgba(20,30,60,.6)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16, zIndex: 60 } },
+        React.createElement("div", { className: "popIn", style: { background: region.sky, borderRadius: 26, padding: 26, maxWidth: 440, textAlign: "center", boxShadow: "0 10px 30px rgba(0,0,0,.35)" } },
+            React.createElement("div", { style: { fontSize: 60 }, className: "bouncy" }, region.icon),
+            React.createElement("h2", { style: { color: "#1d3557", fontSize: 28, margin: "6px 0" } }, region.name),
+            React.createElement("div", { style: { background: "rgba(255,255,255,.9)", borderRadius: 18, padding: 14, fontSize: 18, fontWeight: 800, color: "#333" } },
+                "\uD83E\uDDEA Professor Maple: \"",
+                region.story,
+                "\""),
+            React.createElement("div", { style: { marginTop: 16 } },
+                React.createElement(BigButton, { color: "#7ed957", onClick: onClose, style: { fontSize: 22 } }, "Let's explore! \uD83E\uDD7E")))));
+}
+/* ---------- Team / Dex / Shop ---------- */
+function TeamScreen({ p, creatureAcc, onBack, onSetActive }) {
+    return (React.createElement("div", { style: { maxWidth: 720, margin: "0 auto", padding: "16px 12px 48px" } },
+        React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 } },
+            React.createElement(BigButton, { color: "#fff", style: { fontSize: 16, padding: "8px 16px" }, onClick: onBack }, "\u2B05\uFE0F World"),
+            React.createElement("h1", { style: { color: "#1d3557", fontSize: 28, margin: 0, textShadow: "0 2px 0 #fff" } }, "\uD83C\uDF92 Your Team"),
+            React.createElement("div", { style: { fontWeight: 900, color: "#1d3557", background: "rgba(255,255,255,.9)", borderRadius: 999, padding: "6px 14px" } },
+                p.team.length,
+                " creatures")),
+        React.createElement("p", { style: { textAlign: "center", fontWeight: 800, color: "#2a6f97" } }, "Tap a creature to make it your walking buddy! It earns XP for every correct answer."),
+        React.createElement("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(160px,1fr))", gap: 12 } }, p.team.map((c) => {
+            const sp = SPECIES[c.speciesId];
+            const lv = levelOf(c.xp);
+            const isActive = c.uid === p.activeUid;
+            const xpInLevel = c.xp - xpForLevel(lv);
+            return (React.createElement("button", { key: c.uid, onClick: () => onSetActive(c.uid), style: { background: "rgba(255,255,255,.92)", borderRadius: 18, padding: 12, textAlign: "center", boxShadow: "0 4px 0 rgba(0,0,0,.12)", border: isActive ? "4px solid #7ed957" : "4px solid transparent", cursor: "pointer", fontFamily: "inherit" } },
+                React.createElement(Sprite, { emoji: sp.emoji, hat: isActive ? creatureAcc : null, size: 44, className: isActive ? "bouncy" : "", sparkle: sp.rarity === "legendary" }),
+                React.createElement("div", { style: { fontWeight: 900, color: "#333", fontSize: 16 } }, sp.name),
+                React.createElement("div", { style: { margin: "2px 0" } },
+                    React.createElement(TypeBadge, { type: sp.type, size: 12 })),
+                React.createElement("div", { style: { fontWeight: 900, color: "#1d3557" } },
+                    "Lv.",
+                    lv),
+                React.createElement("div", { style: { height: 8, background: "#eee", borderRadius: 999, overflow: "hidden", margin: "4px 6px" } },
+                    React.createElement("div", { style: { width: `${(xpInLevel / 6) * 100}%`, height: "100%", background: "#9ad4ff" } })),
+                sp.evolvesTo && React.createElement("div", { style: { fontSize: 11, fontWeight: 800, color: "#b8860b" } },
+                    "Evolves at Lv.",
+                    sp.evolveLv,
+                    "!"),
+                isActive && React.createElement("div", { style: { fontSize: 12, fontWeight: 900, color: "#2e7d32", marginTop: 2 } }, "\uD83E\uDD7E Walking buddy")));
+        }))));
+}
+function DexScreen({ p, onBack }) {
+    const caughtIds = new Set(p.team.map((c) => c.speciesId));
+    const caughtCount = ALL_SPECIES.filter((s) => caughtIds.has(s.id)).length;
+    return (React.createElement("div", { style: { maxWidth: 720, margin: "0 auto", padding: "16px 12px 48px" } },
+        React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 } },
+            React.createElement(BigButton, { color: "#fff", style: { fontSize: 16, padding: "8px 16px" }, onClick: onBack }, "\u2B05\uFE0F World"),
+            React.createElement("h1", { style: { color: "#1d3557", fontSize: 28, margin: 0, textShadow: "0 2px 0 #fff" } }, "\uD83D\uDCD5 Creature Dex"),
+            React.createElement("div", { style: { fontWeight: 900, color: "#1d3557", background: "rgba(255,255,255,.9)", borderRadius: 999, padding: "6px 14px" } },
+                caughtCount,
+                " / ",
+                ALL_SPECIES.length)),
+        React.createElement("p", { style: { textAlign: "center", fontWeight: 800, color: "#2a6f97" } }, "Catch them all! Grey = seen in battle, \u2753 = not discovered yet."),
+        ["fire", "leaf", "water"].map((type) => (React.createElement("div", { key: type, style: { background: "rgba(255,255,255,.6)", borderRadius: 18, padding: 12, marginBottom: 12 } },
+            React.createElement(TypeBadge, { type: type, size: 15 }),
+            React.createElement("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(100px,1fr))", gap: 8, marginTop: 8 } }, ALL_SPECIES.filter((s) => s.type === type).map((sp) => {
+                const caught = caughtIds.has(sp.id);
+                const seen = p.dexSeen.includes(sp.id);
+                return (React.createElement("div", { key: sp.id, style: { background: "#fff", borderRadius: 14, padding: "10px 6px", textAlign: "center", boxShadow: "0 3px 0 rgba(0,0,0,.1)", border: sp.rarity === "legendary" ? "3px solid #ffd166" : "3px solid transparent" } },
+                    React.createElement("div", { style: { fontSize: 32, filter: caught ? "none" : seen ? "grayscale(1) opacity(.5)" : "none" } }, caught || seen ? sp.emoji : "❓"),
+                    React.createElement("div", { style: { fontWeight: 900, fontSize: 12, color: caught ? "#333" : "#999" } }, caught || seen ? sp.name : "???"),
+                    sp.rarity === "legendary" && React.createElement("div", { style: { fontSize: 10, fontWeight: 900, color: "#b8860b" } }, "\u2728 legendary"),
+                    caught && React.createElement("div", { style: { fontSize: 11, color: "#2e7d32", fontWeight: 900 } }, "caught \u2713")));
+            })))))));
+}
+function ShopScreen({ p, hero, active, onBack, onBuy, onEquip }) {
+    var _a, _b;
+    const hat = (_a = SHOP_ITEMS.find((i) => i.id === p.equipped.heroHat)) === null || _a === void 0 ? void 0 : _a.emoji;
+    const acc = (_b = SHOP_ITEMS.find((i) => i.id === p.equipped.creatureAcc)) === null || _b === void 0 ? void 0 : _b.emoji;
+    const activeSp = active ? SPECIES[active.speciesId] : null;
+    return (React.createElement("div", { style: { maxWidth: 720, margin: "0 auto", padding: "16px 12px 48px" } },
+        React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 } },
+            React.createElement(BigButton, { color: "#fff", style: { fontSize: 16, padding: "8px 16px" }, onClick: onBack }, "\u2B05\uFE0F World"),
+            React.createElement("h1", { style: { color: "#1d3557", fontSize: 28, margin: 0, textShadow: "0 2px 0 #fff" } }, "\uD83D\uDECD\uFE0F Trainer Shop"),
+            React.createElement("div", { style: { fontWeight: 900, color: "#1d3557", background: "rgba(255,255,255,.9)", borderRadius: 999, padding: "6px 14px" } },
+                "\uD83E\uDE99 ",
+                p.coins)),
+        React.createElement("div", { style: { textAlign: "center", margin: "14px 0" } },
+            React.createElement("span", { className: "bouncy", style: { display: "inline-block" } },
+                React.createElement(PixelPerson, { palette: hero.palette, size: 54, hat: hat })),
+            activeSp && React.createElement(Sprite, { emoji: activeSp.emoji, hat: acc, size: 48, className: "wobbly", sparkle: activeSp.rarity === "legendary" }),
+            React.createElement("div", { style: { fontWeight: 800, color: "#2a6f97" } }, "Win battles to earn coins, then style your team!")),
+        React.createElement("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(150px,1fr))", gap: 12 } }, SHOP_ITEMS.map((item) => {
+            const owned = p.inventory.includes(item.id);
+            const equipped = p.equipped[item.slot] === item.id;
+            const canAfford = p.coins >= item.price;
+            return (React.createElement("div", { key: item.id, style: { background: "rgba(255,255,255,.92)", borderRadius: 18, padding: 12, textAlign: "center", boxShadow: "0 4px 0 rgba(0,0,0,.12)", border: equipped ? "4px solid #7ed957" : "4px solid transparent" } },
+                React.createElement("div", { style: { fontSize: 40 } }, item.emoji),
+                React.createElement("div", { style: { fontWeight: 900, color: "#333" } }, item.name),
+                React.createElement("div", { style: { fontSize: 13, fontWeight: 800, color: "#888" } }, item.slot === "heroHat" ? "For your trainer" : "For your walking buddy"),
+                owned ? (React.createElement(BigButton, { color: equipped ? "#cdeccd" : "#9ad4ff", style: { fontSize: 14, padding: "8px 12px", marginTop: 6 }, onClick: () => onEquip(item) }, equipped ? "Wearing ✅" : "Wear it!")) : (React.createElement(BigButton, { color: "#ffd166", disabled: !canAfford, style: { fontSize: 14, padding: "8px 12px", marginTop: 6 }, onClick: () => onBuy(item) },
+                    "Buy \uD83E\uDE99 ",
+                    item.price))));
+        }))));
+}
+/* ============================================================
+   BATTLE — type advantage, catching, power moves
+   ============================================================ */
+function BattleScreen({ p, hero, hat, creatureAcc, regionIdx, setup, onFinish, onExit }) {
+    const region = REGIONS[regionIdx];
+    const enemySp = SPECIES[setup.speciesId];
+    const isTrainerBattle = setup.kind !== "wild";
+    const maxHP = setup.hp;
+    const practice = p.settings.practice;
+    const qType = practice.enabled ? practice.type : region.type;
+    const qMax = practice.enabled ? practice.max : region.max;
+    const answerStyle = practice.enabled ? practice.answerStyle : "buttons";
+    const lightning = practice.enabled && practice.lightning;
+    const muted = p.settings.muted;
+    const [phase, setPhase] = useState("pickCreature");
+    const [fighterUid, setFighterUid] = useState(p.activeUid);
+    const fighter = p.team.find((c) => c.uid === fighterUid) || p.team[0];
+    const fighterSp = SPECIES[fighter.speciesId];
+    const fighterLv = levelOf(fighter.xp);
+    const superEffective = typeAdvantage(fighterSp.type, enemySp.type);
+    const [q, setQ] = useState(() => genQuestion(qType, qMax, p.factStats, answerStyle));
+    const [hp, setHp] = useState(maxHP);
+    const [hearts, setHearts] = useState(3);
+    const [mistakes, setMistakes] = useState(0);
+    const [showHint, setShowHint] = useState(false);
+    const [feedback, setFeedback] = useState(null);
+    const [locked, setLocked] = useState(false);
+    const [missedOnce, setMissedOnce] = useState(false);
+    const [wrongPicks, setWrongPicks] = useState([]);
+    const [removed, setRemoved] = useState([]);
+    const [helpLeft, setHelpLeft] = useState(1);
+    const [shieldLeft, setShieldLeft] = useState(0);
+    const [enemyShake, setEnemyShake] = useState(false);
+    const [allyShake, setAllyShake] = useState(false);
+    const [result, setResult] = useState(null);
+    const [typed, setTyped] = useState("");
+    const [combo, setCombo] = useState(0);
+    const [catchTries, setCatchTries] = useState(0);
+    const [ballAnim, setBallAnim] = useState(false);
+    const [timeLeft, setTimeLeft] = useState(15);
+    const deltaRef = useRef({ coins: 0, xp: 0, factStats: {}, totalQ: 0, totalCorrect: 0 });
+    const startRef = useRef(Date.now());
+    const finishedRef = useRef(false);
+    const turnRef = useRef(0); // increment to cancel any in-flight timers from a prior answer
+    const inPowerMove = isTrainerBattle && hp === 1;
+    const catchNeeded = setup.legendary ? 2 : 1;
+    useEffect(() => { setHelpLeft(fighterLv >= 5 ? 2 : 1); setShieldLeft(fighterLv >= 8 ? 1 : 0); }, [fighterUid]);
+    const recordFact = (correct) => {
+        const k = factKey(q);
+        const d = deltaRef.current;
+        const cur = d.factStats[k] || { c: 0, w: 0 };
+        d.factStats[k] = { c: cur.c + (correct ? 1 : 0), w: cur.w + (correct ? 0 : 1) };
+        d.totalQ += 1;
+        if (correct) {
+            d.totalCorrect += 1;
+            d.xp += 1;
+        }
+    };
+    const finish = (res) => {
+        if (finishedRef.current)
+            return;
+        finishedRef.current = true;
+        const d = deltaRef.current;
+        const won = res.kind === "win" || res.kind === "caught" || res.kind === "fled";
+        const payload = {
+            regionIdx, won,
+            stars: res.stars || 0,
+            coins: d.coins + (won ? (isTrainerBattle ? 12 : 5) : 0),
+            gems: res.badgeRegion !== undefined ? 2 : 0,
+            xp: d.xp + (won ? 2 : 0),
+            fighterUid: fighter.uid,
+            caught: res.caught || null,
+            badgeRegion: res.badgeRegion,
+            trainerKey: won ? setup.trainerKey : undefined,
+            factStats: d.factStats, totalQ: d.totalQ, totalCorrect: d.totalCorrect,
+            timeSec: Math.round((Date.now() - startRef.current) / 1000),
+        };
+        setResult({ ...res, coinReward: payload.coins, gemReward: payload.gems, xpReward: payload.xp });
+        onFinish(payload);
+    };
+    const nextQuestion = () => {
+        setQ(genQuestion(qType, qMax, p.factStats, answerStyle));
+        setShowHint(false);
+        setWrongPicks([]);
+        setRemoved([]);
+        setFeedback(null);
+        setLocked(false);
+        setMissedOnce(false);
+        setTyped("");
+        setTimeLeft(15);
+    };
+    useEffect(() => {
+        if (!lightning || locked || result || phase === "pickCreature" || finishedRef.current)
+            return;
+        if (timeLeft <= 0) {
+            registerMiss(null);
+            return;
+        }
+        const t = setTimeout(() => setTimeLeft((s) => s - 1), 1000);
+        return () => clearTimeout(t);
+    }, [lightning, timeLeft, locked, result, phase]);
+    const beginCatchPhase = () => {
+        setPhase("catch");
+        setCatchTries(0);
+        setFeedback({ text: `💫 ${enemySp.name} is dizzy! Answer to throw a Star Ball!${setup.legendary ? " (Legendaries need 2 in a row!)" : ""}`, good: true });
+        nextQuestion();
+    };
+    const registerHit = () => {
+        if (locked || result || finishedRef.current)
+            return;
+        recordFact(true);
+        setLocked(true);
+        const myTurn = ++turnRef.current;
+        const stale = () => turnRef.current !== myTurn || finishedRef.current;
+        if (phase === "catch") {
+            playSound("catch", muted);
+            setBallAnim(true);
+            setTimeout(() => setBallAnim(false), 1600);
+            const newTries = catchTries + 1;
+            setCatchTries(newTries);
+            if (newTries >= catchNeeded) {
+                setFeedback({ text: `🎉 Gotcha! ${enemySp.name} joined your team!`, good: true });
+                setTimeout(() => { if (stale())
+                    return; finish({ kind: "caught", stars: mistakes === 0 ? 3 : mistakes <= 2 ? 2 : 1, caught: enemySp.id }); }, 1700);
+            }
+            else {
+                setFeedback({ text: "The ball wiggled out! One more to catch it! ⭐", good: true });
+                setTimeout(() => { if (stale())
+                    return; nextQuestion(); }, 1700);
+            }
+            return;
+        }
+        const dmg = superEffective ? 2 : 1;
+        playSound(superEffective ? "super" : "correct", muted);
+        setEnemyShake(true);
+        setTimeout(() => setEnemyShake(false), 500);
+        deltaRef.current.coins += 2;
+        if (inPowerMove) {
+            const newCombo = combo + 1;
+            setCombo(newCombo);
+            if (newCombo >= 2) {
+                setFeedback({ text: "POWER MOVE complete! 💥", good: true });
+                setTimeout(() => {
+                    if (stale())
+                        return;
+                    setHp(0);
+                    playSound("win", muted);
+                    finish({ kind: "win", stars: mistakes === 0 ? 3 : mistakes <= 2 ? 2 : 1, badgeRegion: setup.kind === "gym" ? setup.badgeRegion : undefined });
+                }, 700);
+            }
+            else {
+                setFeedback({ text: "One more for the POWER MOVE! ⚡", good: true });
+                setTimeout(() => { if (stale())
+                    return; nextQuestion(); }, 900);
+            }
+            return;
+        }
+        setFeedback({ text: superEffective ? `${fighterSp.emoji} ${pick(CHEERS)} SUPER EFFECTIVE — 2 damage! 💥` : `${fighterSp.emoji} ${pick(CHEERS)}`, good: true });
+        const newHp = Math.max(0, hp - dmg);
+        setTimeout(() => {
+            if (stale())
+                return;
+            setHp(newHp);
+            if (newHp <= 0) {
+                if (setup.kind === "wild")
+                    beginCatchPhase();
+                else {
+                    playSound("win", muted);
+                    finish({ kind: "win", stars: mistakes === 0 ? 3 : mistakes <= 2 ? 2 : 1, badgeRegion: setup.kind === "gym" ? setup.badgeRegion : undefined });
+                }
+            }
+            else if (isTrainerBattle && newHp === 1) {
+                setFeedback({ text: `${setup.trainerEmoji} ${setup.trainer}: "Not bad! Finish with a POWER MOVE — 2 in a row!"`, good: true });
+                setCombo(0);
+                setTimeout(() => { if (stale())
+                    return; nextQuestion(); }, 1500);
+            }
+            else {
+                nextQuestion();
+            }
+        }, 900);
+    };
+    const registerMiss = (choice) => {
+        if (locked || result || finishedRef.current)
+            return;
+        playSound("wrong", muted);
+        recordFact(false);
+        setMistakes((m) => m + 1);
+        if (choice !== null)
+            setWrongPicks((w) => [...w, choice]);
+        setTyped("");
+        const myTurn = ++turnRef.current;
+        const stale = () => turnRef.current !== myTurn || finishedRef.current;
+        if (inPowerMove && combo > 0)
+            setCombo(0);
+        if (!missedOnce) {
+            setMissedOnce(true);
+            setFeedback({ text: lightning && choice === null ? "Time's up — but no worries! Look at the hint 💡" : pick(TRY_AGAIN), good: false });
+            setShowHint(true);
+            setTimeLeft(15);
+            return;
+        }
+        setLocked(true);
+        const answerText = q.format === "missing" ? q.missingAnswer : q.answer;
+        if (phase === "catch") {
+            setFeedback({ text: `The answer was ${answerText}. Oh no — ${enemySp.name} ran away! You still won the battle! 💪`, good: false });
+            setTimeout(() => { if (stale())
+                return; finish({ kind: "fled", stars: mistakes >= 3 ? 1 : 2 }); }, 1800);
+            return;
+        }
+        setAllyShake(true);
+        setTimeout(() => setAllyShake(false), 500);
+        if (shieldLeft > 0) {
+            playSound("shield", muted);
+            setShieldLeft(0);
+            setFeedback({ text: `🛡️ ${fighterSp.name} blocked the hit! The answer was ${answerText}. Next one!`, good: true });
+            setTimeout(() => { if (stale())
+                return; nextQuestion(); }, 1600);
+            return;
+        }
+        setFeedback({ text: `The answer is ${answerText}. You'll get the next one! 💪`, good: false });
+        const newHearts = hearts - 1;
+        setTimeout(() => {
+            if (stale())
+                return;
+            setHearts(newHearts);
+            if (newHearts <= 0)
+                finish({ kind: "lose" });
+            else
+                nextQuestion();
+        }, 1600);
+    };
+    const choose = (choice) => {
+        if (locked || result)
+            return;
+        if (choice === q.target)
+            registerHit();
+        else
+            registerMiss(choice);
+    };
+    const helperPower = () => {
+        if (helpLeft <= 0 || locked || result)
+            return;
+        playSound("click", muted);
+        if (q.format === "typed") {
+            setHelpLeft((n) => n - 1);
+            const lo = Math.max(0, q.target - 2);
+            setFeedback({ text: `${fighterSp.emoji} ${fighterSp.name} sniffs: "It's between ${lo} and ${q.target + 2}!"`, good: true });
+            return;
+        }
+        const wrongChoices = q.choices.filter((c) => c !== q.target && !removed.includes(c) && !wrongPicks.includes(c));
+        if (wrongChoices.length === 0)
+            return;
+        setRemoved((r) => [...r, wrongChoices[0]]);
+        setHelpLeft((n) => n - 1);
+        setFeedback({ text: `${fighterSp.emoji} ${fighterSp.name} says: "It's not ${wrongChoices[0]}!"`, good: true });
+    };
+    const equation = q.format === "missing" ? `${q.a} ${q.op} ⬜ = ${q.answer}` : `${q.a} ${q.op} ${q.b} = ?`;
+    if (phase === "pickCreature") {
+        const counterType = Object.values(TYPES).find((t) => t.beats === enemySp.type);
+        return (React.createElement("div", { style: { minHeight: "100vh", background: region.sky, paddingBottom: 32 } },
+            React.createElement("div", { style: { maxWidth: 720, margin: "0 auto", padding: "12px" } },
+                React.createElement("button", { onClick: onExit, style: { background: "rgba(255,255,255,.9)", border: "none", borderRadius: 999, padding: "6px 16px", fontWeight: 900, fontSize: 16, cursor: "pointer", fontFamily: "inherit" } }, "\uD83C\uDFC3 Run away"),
+                React.createElement("div", { style: { textAlign: "center", marginTop: 10 } },
+                    React.createElement("div", { style: { fontSize: 22, fontWeight: 900, color: "#1d3557" } }, setup.kind === "wild"
+                        ? React.createElement(React.Fragment, null,
+                            "\uD83C\uDF3F A wild ",
+                            React.createElement("b", null, enemySp.name),
+                            " jumped out!",
+                            setup.legendary && " ✨ IT'S LEGENDARY! ✨")
+                        : React.createElement(React.Fragment, null,
+                            React.createElement(PixelPerson, { palette: palFor(setup.trainer), size: 24, style: { display: "inline-block", verticalAlign: "-6px" } }),
+                            " ",
+                            React.createElement("b", null, setup.trainer),
+                            " sent out ",
+                            React.createElement("b", null, enemySp.name),
+                            "!")),
+                    React.createElement(Sprite, { emoji: enemySp.emoji, size: 84, className: "wobbly", sparkle: setup.legendary }),
+                    React.createElement("div", null,
+                        React.createElement(TypeBadge, { type: enemySp.type, size: 15 })),
+                    React.createElement("div", { style: { fontWeight: 800, color: "#2a6f97", margin: "8px 0" } },
+                        "\uD83D\uDCA1 Tip: ",
+                        counterType.icon,
+                        " beats ",
+                        TYPES[enemySp.type].icon,
+                        " \u2014 pick a ",
+                        counterType.name,
+                        " creature for 2 damage!"),
+                    React.createElement("h2", { style: { color: "#1d3557", fontSize: 22, margin: "6px 0" } }, "Choose your battle creature:"),
+                    React.createElement("div", { style: { display: "flex", gap: 10, justifyContent: "center", flexWrap: "wrap" } }, p.team.map((c) => {
+                        const sp = SPECIES[c.speciesId];
+                        const adv = typeAdvantage(sp.type, enemySp.type);
+                        const disadv = typeAdvantage(enemySp.type, sp.type);
+                        return (React.createElement("button", { key: c.uid, onClick: () => { playSound("click", muted); setFighterUid(c.uid); setPhase("fight"); }, style: { background: "rgba(255,255,255,.94)", border: adv ? "4px solid #7ed957" : "4px solid transparent", borderRadius: 18, padding: 10, width: 132, cursor: "pointer", fontFamily: "inherit", boxShadow: "0 4px 0 rgba(0,0,0,.14)" } },
+                            React.createElement("div", { style: { fontSize: 40 } }, sp.emoji),
+                            React.createElement("div", { style: { fontWeight: 900, fontSize: 14, color: "#333" } },
+                                sp.name,
+                                " Lv.",
+                                levelOf(c.xp)),
+                            React.createElement(TypeBadge, { type: sp.type, size: 11 }),
+                            React.createElement("div", { style: { fontSize: 12, fontWeight: 900, marginTop: 4, color: adv ? "#2e7d32" : disadv ? "#b05c00" : "#888" } }, adv ? "💥 Super effective!" : disadv ? "😅 Not its favorite" : "OK match")));
+                    }))))));
+    }
+    return (React.createElement("div", { style: { minHeight: "100vh", background: region.sky, paddingBottom: 32 } },
+        React.createElement("div", { style: { maxWidth: 720, margin: "0 auto", padding: "12px 12px 0" } },
+            React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 } },
+                React.createElement("button", { onClick: onExit, style: { background: "rgba(255,255,255,.9)", border: "none", borderRadius: 999, padding: "6px 16px", fontWeight: 900, fontSize: 16, cursor: "pointer", fontFamily: "inherit" } }, "\uD83C\uDFC3 Run away"),
+                React.createElement("div", { style: { fontWeight: 900, color: "#1d3557", fontSize: 16 } },
+                    region.icon,
+                    " ",
+                    setup.kind === "wild" ? (phase === "catch" ? "⭐ Catch time!" : "Wild battle") : setup.kind === "gym" ? (region.tower ? "👑 Champion!" : "🏟️ Gym battle") : "Trainer battle"),
+                React.createElement("div", { style: { display: "flex", gap: 6, alignItems: "center" } },
+                    shieldLeft > 0 && React.createElement("span", { title: "Shield ready", style: { fontSize: 20 } }, "\uD83D\uDEE1\uFE0F"),
+                    React.createElement("span", { style: { background: "rgba(255,255,255,.9)", borderRadius: 999, padding: "4px 12px", fontWeight: 900 } },
+                        "\uD83E\uDE99 +",
+                        deltaRef.current.coins))),
+            lightning && !result && (React.createElement("div", { style: { marginTop: 8 } },
+                React.createElement("div", { style: { height: 14, background: "rgba(0,0,0,.15)", borderRadius: 999, overflow: "hidden" } },
+                    React.createElement("div", { style: { width: `${(timeLeft / 15) * 100}%`, height: "100%", background: timeLeft > 5 ? "#ffd166" : "#f08080", transition: "width 1s linear" } })),
+                React.createElement("div", { style: { textAlign: "center", fontWeight: 900, color: "#1d3557", fontSize: 14 } },
+                    "\u26A1 ",
+                    timeLeft,
+                    "s"))),
+            React.createElement("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "flex-end", margin: "12px 4px 6px" } },
+                React.createElement("div", { style: { textAlign: "center" } },
+                    React.createElement("div", { style: { display: "flex", alignItems: "center", justifyContent: "center", gap: 4, fontSize: 13, fontWeight: 900, color: "#1d3557" } },
+                        React.createElement(PixelPerson, { palette: hero.palette, dir: "up", size: 16 }),
+                        " ",
+                        p.name),
+                    React.createElement("div", { className: allyShake ? "shaking" : "" },
+                        React.createElement(Sprite, { emoji: fighterSp.emoji, hat: fighter.uid === p.activeUid ? creatureAcc : null, size: 62, className: allyShake ? "" : "bouncy", sparkle: fighterSp.rarity === "legendary" })),
+                    React.createElement("div", { style: { fontWeight: 900, fontSize: 13, color: "#333" } },
+                        fighterSp.name,
+                        " Lv.",
+                        fighterLv,
+                        " ",
+                        React.createElement(TypeBadge, { type: fighterSp.type, size: 10 })),
+                    React.createElement("div", { style: { fontSize: 20 } },
+                        "❤️".repeat(hearts),
+                        React.createElement("span", { style: { opacity: .25 } }, "❤️".repeat(3 - hearts)))),
+                React.createElement("div", { style: { alignSelf: "center", textAlign: "center" } },
+                    React.createElement("div", { style: { fontSize: 28, fontWeight: 900, color: "#1d3557" } }, "VS"),
+                    superEffective && phase === "fight" && React.createElement("div", { style: { fontSize: 12, fontWeight: 900, color: "#2e7d32" } }, "\uD83D\uDCA5 2 dmg!")),
+                React.createElement("div", { style: { textAlign: "center" } },
+                    isTrainerBattle && React.createElement("div", { style: { display: "flex", alignItems: "center", justifyContent: "center", gap: 4, fontSize: 13, fontWeight: 900, color: "#1d3557" } },
+                        React.createElement(PixelPerson, { palette: palFor(setup.trainer), size: 16 }),
+                        " ",
+                        setup.trainer),
+                    React.createElement("div", { className: ballAnim ? "ballShake" : enemyShake ? "shaking" : "wobbly", style: { fontSize: setup.kind === "gym" ? 86 : 68, filter: enemyShake ? "brightness(1.4)" : "none" } }, phase === "catch" && ballAnim ? "⭐" : enemySp.emoji),
+                    React.createElement("div", { style: { fontWeight: 900, color: "#333", fontSize: 15 } },
+                        enemySp.name,
+                        " ",
+                        React.createElement(TypeBadge, { type: enemySp.type, size: 10 })),
+                    phase === "fight" ? (React.createElement(React.Fragment, null,
+                        React.createElement("div", { style: { width: 140, height: 16, background: "rgba(0,0,0,.18)", borderRadius: 999, margin: "4px auto 0", overflow: "hidden" } },
+                            React.createElement("div", { style: { width: `${(hp / maxHP) * 100}%`, height: "100%", background: inPowerMove ? "#ffb703" : "#7ed957", borderRadius: 999, transition: "width .4s" } })),
+                        React.createElement("div", { style: { fontSize: 13, fontWeight: 800, color: "#333" } },
+                            hp,
+                            " / ",
+                            maxHP,
+                            inPowerMove && " ⚡"))) : (React.createElement("div", { style: { fontSize: 14, fontWeight: 900, color: "#b8860b" } },
+                        "\uD83D\uDCAB dizzy! ",
+                        setup.legendary && `(${catchTries}/${catchNeeded} ⭐)`)))),
+            inPowerMove && !result && phase === "fight" && (React.createElement("div", { style: { textAlign: "center", fontWeight: 900, color: "#b8860b", fontSize: 17, marginBottom: 4 } },
+                "\u26A1 POWER MOVE: ",
+                combo,
+                " / 2 in a row!")),
+            result ? (React.createElement(ResultCard, { result: result, enemySp: enemySp, fighterSp: fighterSp, setup: setup, region: region, onExit: onExit })) : (React.createElement(React.Fragment, null,
+                React.createElement("div", { className: "popIn", key: `${q.a}${q.op}${q.b}${q.format}${phase}${catchTries}`, style: { background: "rgba(255,255,255,.95)", borderRadius: 24, padding: "18px 16px", boxShadow: "0 6px 0 rgba(0,0,0,.12)", textAlign: "center" } },
+                    q.word ? (React.createElement(React.Fragment, null,
+                        React.createElement("div", { style: { fontSize: 19, fontWeight: 800, color: "#444", maxWidth: 480, margin: "0 auto" } },
+                            q.word.emoji,
+                            " ",
+                            q.word.text),
+                        React.createElement("div", { style: { fontSize: 28, fontWeight: 900, color: "#7a8aa5", margin: "4px 0 10px" } }, equation))) : (React.createElement(React.Fragment, null,
+                        React.createElement("div", { style: { fontSize: 17, fontWeight: 800, color: "#666" } }, phase === "catch" ? "⭐ Answer to throw the Star Ball!" : q.format === "missing" ? "What number goes in the box?" : `Solve it — ${fighterSp.name} attacks!`),
+                        React.createElement("div", { style: { fontSize: 48, fontWeight: 900, color: "#1d3557", margin: "4px 0 10px" } }, equation))),
+                    q.format === "typed" ? (React.createElement(NumPad, { value: typed, muted: muted, onChange: (k) => setTyped((v) => k === "back" ? v.slice(0, -1) : (v + k).slice(0, 2)), onSubmit: () => { if (typed !== "")
+                            choose(parseInt(typed, 10)); } })) : (React.createElement("div", { style: { display: "flex", gap: 14, justifyContent: "center", flexWrap: "wrap" } }, q.choices.map((c) => {
+                        const isWrongPicked = wrongPicks.includes(c);
+                        const isRemoved = removed.includes(c);
+                        const showGreen = locked && c === q.target;
+                        return (React.createElement(BigButton, { key: c, onClick: () => choose(c), disabled: isWrongPicked || isRemoved || locked, color: showGreen ? "#7ed957" : isWrongPicked ? "#f3a6a6" : "#ffd166", style: { fontSize: 34, minWidth: 96, padding: "16px 24px", opacity: isRemoved ? 0.35 : 1, textDecoration: isRemoved ? "line-through" : "none" } }, c));
+                    }))),
+                    feedback && React.createElement("div", { className: "popIn", style: { marginTop: 14, fontSize: 19, fontWeight: 900, color: feedback.good ? "#2e7d32" : "#b05c00" } }, feedback.text),
+                    React.createElement("div", { style: { display: "flex", gap: 10, justifyContent: "center", marginTop: 14, flexWrap: "wrap" } },
+                        React.createElement(BigButton, { color: "#9ad4ff", onClick: () => { playSound("click", muted); setShowHint((s) => !s); }, style: { fontSize: 17 } }, showHint ? "Hide hint 🙈" : "Show hint 💡"),
+                        React.createElement(BigButton, { color: "#f5c0e8", onClick: helperPower, disabled: helpLeft <= 0, style: { fontSize: 17 } },
+                            "Ask ",
+                            fighterSp.name,
+                            " ",
+                            fighterSp.emoji,
+                            " (",
+                            helpLeft,
+                            " left)"))),
+                showHint && (React.createElement("div", { className: "popIn", style: { background: "rgba(255,255,255,.95)", borderRadius: 24, padding: 16, marginTop: 12, boxShadow: "0 6px 0 rgba(0,0,0,.12)", display: "flex", flexDirection: "column", gap: 16 } },
+                    React.createElement(NumberLine, { q: q }),
+                    React.createElement(TenFrames, { q: q }),
+                    React.createElement(CountingHint, { q: q }))))))));
+}
+/* ---------- Result card ---------- */
+function ResultCard({ result, enemySp, fighterSp, setup, region, onExit }) {
+    const happy = result.kind !== "lose";
+    const caught = result.kind === "caught";
+    const badge = result.badgeRegion !== undefined;
+    return (React.createElement("div", { className: "popIn", style: { background: "rgba(255,255,255,.97)", borderRadius: 26, padding: 24, marginTop: 10, textAlign: "center", boxShadow: "0 8px 0 rgba(0,0,0,.14)", position: "relative", overflow: "hidden" } },
+        happy && Array.from({ length: 18 }).map((_, i) => (React.createElement("div", { key: i, style: { position: "absolute", top: -20, left: `${(i * 53) % 100}%`, fontSize: 18 + (i % 3) * 6, animation: `confetti ${2.2 + (i % 5) * 0.4}s linear ${(i % 6) * 0.25}s infinite` } }, ["🎉", "⭐", "🎈", "✨"][i % 4]))),
+        result.kind === "lose" ? (React.createElement(React.Fragment, null,
+            React.createElement("div", { style: { fontSize: 64 } }, enemySp.emoji),
+            React.createElement("h2", { style: { fontSize: 26, color: "#1d3557", margin: "4px 0" } },
+                enemySp.name,
+                " was too tricky this time!"),
+            React.createElement("div", { style: { fontSize: 18, fontWeight: 800, color: "#555" } },
+                "Trying hard makes your brain stronger! \uD83D\uDCAA ",
+                fighterSp.name,
+                " still earned XP.",
+                React.createElement("br", null),
+                "Take a breath and try again!"))) : (React.createElement(React.Fragment, null,
+            React.createElement("div", { style: { fontSize: 64 } }, caught ? "⭐" : badge ? region.gym.badge : "🏆"),
+            React.createElement("h2", { style: { fontSize: 28, color: "#1d3557", margin: "4px 0" } }, caught ? React.createElement(React.Fragment, null,
+                "Gotcha! ",
+                enemySp.emoji,
+                " ",
+                enemySp.name,
+                " was caught!")
+                : result.kind === "fled" ? React.createElement(React.Fragment, null,
+                    "You won \u2014 but ",
+                    enemySp.name,
+                    " got away!")
+                    : badge ? React.createElement(React.Fragment, null,
+                        "You earned the ",
+                        region.gym.badgeName,
+                        "! ",
+                        region.gym.badge)
+                        : React.createElement(React.Fragment, null, "You won the battle!")),
+            React.createElement("div", { style: { fontSize: 40, letterSpacing: 6 } },
+                React.createElement("span", { style: { color: "#f5b301" } }, "★".repeat(result.stars)),
+                React.createElement("span", { style: { color: "#ddd" } }, "★".repeat(3 - result.stars))),
+            React.createElement("div", { style: { fontSize: 20, fontWeight: 900, color: "#444", margin: "6px 0" } },
+                "+",
+                result.coinReward,
+                " \uD83E\uDE99 \u00B7 +",
+                result.xpReward,
+                " XP for ",
+                fighterSp.name,
+                result.gemReward > 0 && React.createElement(React.Fragment, null,
+                    " \u00B7 +",
+                    result.gemReward,
+                    " \uD83D\uDC8E")),
+            caught && React.createElement("div", { style: { fontSize: 16, fontWeight: 800, color: "#2e7d32" } }, "It will walk with you! Check \u2630 Menu \u2192 \uD83C\uDF92 Team!"),
+            badge && !region.tower && React.createElement("div", { style: { fontSize: 15, fontWeight: 800, color: "#7b5fd1" } }, "The path east \uD83E\uDEA7 is now open!"),
+            badge && region.tower && React.createElement("div", { style: { fontSize: 18, fontWeight: 900, color: "#7b5fd1" } }, "\uD83C\uDF8A YOU ARE THE CHAMPION OF NUMBERLAND! \uD83C\uDF8A"))),
+        React.createElement("div", { style: { marginTop: 18 } },
+            React.createElement(BigButton, { color: "#7ed957", onClick: onExit, style: { fontSize: 22 } }, "Back to exploring \uD83E\uDD7E"))));
+}
+/* ---------- Evolution ceremony ---------- */
+function EvolutionModal({ evo, muted, onClose }) {
+    const from = SPECIES[evo.fromId], to = SPECIES[evo.toId];
+    const [stage, setStage] = useState(0);
+    useEffect(() => {
+        playSound("evolve", muted);
+        const t = setTimeout(() => setStage(1), 1800);
+        return () => clearTimeout(t);
+    }, []);
+    return (React.createElement("div", { style: { position: "fixed", inset: 0, background: "rgba(10,15,40,.85)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16, zIndex: 70 } },
+        React.createElement("div", { className: "popIn", style: { background: "linear-gradient(180deg,#fff7d6,#ffe9f5)", borderRadius: 26, padding: 28, maxWidth: 420, textAlign: "center", boxShadow: "0 10px 40px rgba(0,0,0,.5)" } },
+            React.createElement("h2", { style: { color: "#b8860b", fontSize: 26, margin: 0 } }, "\u2728 What's happening?! \u2728"),
+            React.createElement("div", { style: { fontSize: 96, margin: "10px 0" }, className: stage === 0 ? "glowing" : "bouncy" }, stage === 0 ? from.emoji : to.emoji),
+            stage === 1 ? (React.createElement(React.Fragment, null,
+                React.createElement("h3", { style: { color: "#1d3557", fontSize: 24, margin: "0 0 6px" } },
+                    from.name,
+                    " evolved into ",
+                    React.createElement("span", { style: { color: "#7b5fd1" } }, to.name),
+                    "!"),
+                React.createElement(TypeBadge, { type: to.type, size: 14 }),
+                React.createElement("div", { style: { marginTop: 16 } },
+                    React.createElement(BigButton, { color: "#7ed957", onClick: onClose, style: { fontSize: 20 } }, "Awesome! \uD83C\uDF89")))) : (React.createElement("div", { style: { fontWeight: 900, color: "#b8860b", fontSize: 18 } },
+                from.name,
+                " is glowing...")))));
+}
+/* ============================================================
+   GROWN-UPS PANEL
+   ============================================================ */
+function skillBuckets(factStats) {
+    const buckets = {
+        "Addition to 10": { c: 0, w: 0 }, "Addition to 20": { c: 0, w: 0 },
+        "Subtraction within 10": { c: 0, w: 0 }, "Subtraction within 20": { c: 0, w: 0 },
+    };
+    for (const [key, s] of Object.entries(factStats || {})) {
+        const add = key.includes("+");
+        const [a, b] = key.split(/[+-]/).map(Number);
+        const big = add ? a + b > 10 : a > 10;
+        const name = add ? (big ? "Addition to 20" : "Addition to 10") : (big ? "Subtraction within 20" : "Subtraction within 10");
+        buckets[name].c += s.c;
+        buckets[name].w += s.w;
+    }
+    return buckets;
+}
+function GrownupsPanel({ p, setPractice, onReset, onClose }) {
+    const [gate, setGate] = useState(() => { const a = 3 + rand(6), b = 3 + rand(6); return { a, b, answer: a * b }; });
+    const [unlockedGate, setUnlockedGate] = useState(false);
+    const [input, setInput] = useState("");
+    const [tab, setTab] = useState("settings");
+    const [confirmReset, setConfirmReset] = useState(false);
+    const practice = p.settings.practice;
+    const overlay = { position: "fixed", inset: 0, background: "rgba(20,30,60,.55)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16, zIndex: 50 };
+    const panel = { background: "#fff", borderRadius: 22, padding: 22, width: "100%", maxWidth: 520, fontFamily: "inherit", boxShadow: "0 10px 30px rgba(0,0,0,.3)", maxHeight: "90vh", overflowY: "auto" };
+    const label = { fontWeight: 900, color: "#1d3557", fontSize: 16, marginTop: 14, marginBottom: 6 };
+    const segBtn = (active) => ({ flex: 1, border: "3px solid #1d3557", borderRadius: 12, padding: "9px 4px", fontWeight: 900, fontSize: 14, background: active ? "#1d3557" : "#fff", color: active ? "#fff" : "#1d3557", cursor: "pointer", fontFamily: "inherit" });
+    if (!unlockedGate) {
+        return (React.createElement("div", { style: overlay, onClick: onClose },
+            React.createElement("div", { style: panel, onClick: (e) => e.stopPropagation() },
+                React.createElement("h2", { style: { margin: 0, color: "#1d3557" } }, "\uD83D\uDD12 Grown-ups only"),
+                React.createElement("p", { style: { fontWeight: 800, color: "#555" } },
+                    "To open the settings, answer: ",
+                    React.createElement("b", { style: { fontSize: 22 } },
+                        gate.a,
+                        " \u00D7 ",
+                        gate.b,
+                        " = ?")),
+                React.createElement("input", { value: input, onChange: (e) => setInput(e.target.value.replace(/\D/g, "")), inputMode: "numeric", placeholder: "Type the answer", style: { width: "100%", fontSize: 24, padding: 10, borderRadius: 12, border: "3px solid #1d3557", fontFamily: "inherit", fontWeight: 900, boxSizing: "border-box" } }),
+                React.createElement("div", { style: { display: "flex", gap: 10, marginTop: 14 } },
+                    React.createElement(BigButton, { color: "#7ed957", style: { fontSize: 18, flex: 1 }, onClick: () => {
+                            if (parseInt(input, 10) === gate.answer)
+                                setUnlockedGate(true);
+                            else {
+                                setInput("");
+                                setGate(() => { const a = 3 + rand(6), b = 3 + rand(6); return { a, b, answer: a * b }; });
+                            }
+                        } }, "Open settings"),
+                    React.createElement(BigButton, { color: "#eee", style: { fontSize: 18 }, onClick: onClose }, "Close")))));
+    }
+    const buckets = skillBuckets(p.factStats);
+    const weakFacts = Object.entries(p.factStats)
+        .filter(([, s]) => s.w > 0)
+        .sort((x, y) => (y[1].w - y[1].c) - (x[1].w - x[1].c))
+        .slice(0, 6);
+    const acc = p.totalQ > 0 ? Math.round((p.totalCorrect / p.totalQ) * 100) : null;
+    return (React.createElement("div", { style: overlay, onClick: onClose },
+        React.createElement("div", { style: panel, onClick: (e) => e.stopPropagation() },
+            React.createElement("h2", { style: { margin: 0, color: "#1d3557" } },
+                "\uD83E\uDDD1\u200D\uD83C\uDFEB Teacher & parent area \u2014 ",
+                p.name),
+            React.createElement("div", { style: { display: "flex", gap: 8, marginTop: 12 } },
+                React.createElement("button", { style: segBtn(tab === "settings"), onClick: () => setTab("settings") }, "\u2699\uFE0F Settings"),
+                React.createElement("button", { style: segBtn(tab === "report"), onClick: () => setTab("report") }, "\uD83D\uDCCA Progress report")),
+            tab === "settings" ? (React.createElement(React.Fragment, null,
+                React.createElement("div", { style: label }, "Practice mode (replaces story questions)"),
+                React.createElement("div", { style: { display: "flex", gap: 8 } },
+                    React.createElement("button", { style: segBtn(!practice.enabled), onClick: () => setPractice((x) => ({ ...x, enabled: false })) }, "Off (story order)"),
+                    React.createElement("button", { style: segBtn(practice.enabled), onClick: () => setPractice((x) => ({ ...x, enabled: true })) }, "On")),
+                React.createElement("div", { style: label }, "Question type"),
+                React.createElement("div", { style: { display: "flex", gap: 8 } }, [["add", "Addition"], ["sub", "Subtraction"], ["mixed", "Mixed"]].map(([v, t]) => (React.createElement("button", { key: v, style: segBtn(practice.type === v), onClick: () => setPractice((x) => ({ ...x, type: v })) }, t)))),
+                React.createElement("div", { style: label }, "Numbers up to"),
+                React.createElement("div", { style: { display: "flex", gap: 8 } }, [10, 20].map((m) => (React.createElement("button", { key: m, style: segBtn(practice.max === m), onClick: () => setPractice((x) => ({ ...x, max: m })) }, m)))),
+                React.createElement("div", { style: label }, "Answer style"),
+                React.createElement("div", { style: { display: "flex", gap: 8 } }, [["buttons", "Big buttons"], ["numpad", "Number pad"], ["mix", "Mix of both"]].map(([v, t]) => (React.createElement("button", { key: v, style: segBtn(practice.answerStyle === v), onClick: () => setPractice((x) => ({ ...x, answerStyle: v })) }, t)))),
+                React.createElement("div", { style: label }, "Extras"),
+                React.createElement("div", { style: { display: "flex", gap: 8 } },
+                    React.createElement("button", { style: segBtn(practice.lightning), onClick: () => setPractice((x) => ({ ...x, lightning: !x.lightning })) },
+                        "\u26A1 Lightning timer ",
+                        practice.lightning ? "ON" : "off"),
+                    React.createElement("button", { style: segBtn(practice.unlockAll), onClick: () => setPractice((x) => ({ ...x, unlockAll: !x.unlockAll })) },
+                        "\uD83D\uDDFA\uFE0F Open all regions ",
+                        practice.unlockAll ? "ON" : "off")),
+                React.createElement("p", { style: { fontWeight: 700, color: "#777", fontSize: 13, marginTop: 12 } }, "Region order: add to 10 \u2192 subtract within 10 \u2192 add to 20 \u2192 subtract within 20 \u2192 mixed. Missed facts are quietly repeated until they improve."),
+                React.createElement("div", { style: { marginTop: 8 } },
+                    React.createElement(BigButton, { color: confirmReset ? "#f08080" : "#eee", style: { fontSize: 15, padding: "8px 16px" }, onClick: () => { if (confirmReset) {
+                            onReset();
+                            setConfirmReset(false);
+                            onClose();
+                        }
+                        else
+                            setConfirmReset(true); } }, confirmReset ? "Tap again to erase ALL progress for this trainer" : "Reset this trainer's progress")))) : (React.createElement(React.Fragment, null,
+                React.createElement("div", { style: { display: "flex", gap: 8, marginTop: 14, flexWrap: "wrap" } }, [["Questions", p.totalQ], ["Accuracy", acc === null ? "—" : `${acc}%`], ["Time played", `${Math.round(p.timeSec / 60)} min`], ["Day streak", p.streak.count], ["Creatures", p.team.length], ["Badges", p.badges.length]].map(([t, v]) => (React.createElement("div", { key: t, style: { flex: "1 1 90px", background: "#f2f6ff", borderRadius: 12, padding: 10, textAlign: "center" } },
+                    React.createElement("div", { style: { fontWeight: 900, fontSize: 20, color: "#1d3557" } }, v),
+                    React.createElement("div", { style: { fontWeight: 800, fontSize: 12, color: "#777" } }, t))))),
+                React.createElement("div", { style: label }, "Accuracy by skill"),
+                Object.entries(buckets).map(([name, s]) => {
+                    const total = s.c + s.w;
+                    const pct = total > 0 ? Math.round((s.c / total) * 100) : null;
+                    return (React.createElement("div", { key: name, style: { marginBottom: 8 } },
+                        React.createElement("div", { style: { display: "flex", justifyContent: "space-between", fontWeight: 800, fontSize: 14, color: "#444" } },
+                            React.createElement("span", null, name),
+                            React.createElement("span", null, pct === null ? "not tried yet" : `${pct}% of ${total}`)),
+                        React.createElement("div", { style: { height: 12, background: "#eee", borderRadius: 999, overflow: "hidden" } },
+                            React.createElement("div", { style: { width: `${pct !== null && pct !== void 0 ? pct : 0}%`, height: "100%", background: pct === null ? "#eee" : pct >= 80 ? "#7ed957" : pct >= 50 ? "#ffd166" : "#f08080" } }))));
+                }),
+                React.createElement("div", { style: label }, "Facts to practise (missed most)"),
+                weakFacts.length === 0 ? (React.createElement("p", { style: { fontWeight: 800, color: "#2e7d32" } }, "No trouble spots yet \u2014 great work! \uD83C\uDF89")) : (React.createElement("div", { style: { display: "flex", gap: 8, flexWrap: "wrap" } }, weakFacts.map(([k, s]) => (React.createElement("div", { key: k, style: { background: "#fff3c4", border: "2px solid #e0a800", borderRadius: 10, padding: "6px 12px", fontWeight: 900, color: "#7a5c00" } },
+                    k.replace("-", " − ").replace("+", " + "),
+                    " ",
+                    React.createElement("span", { style: { fontSize: 12, color: "#a08000" } },
+                        "(",
+                        s.c,
+                        "\u2713 ",
+                        s.w,
+                        "\u2717)")))))),
+                React.createElement("p", { style: { fontWeight: 700, color: "#777", fontSize: 13, marginTop: 10 } }, "These facts are automatically shown more often in battles until they improve."))),
+            React.createElement("div", { style: { marginTop: 14 } },
+                React.createElement(BigButton, { color: "#7ed957", style: { fontSize: 18, width: "100%" }, onClick: onClose }, "Done \u2705")))));
+}
+(function boot() {
+    const rootEl = document.getElementById('root');
+    if (!window.React || !window.ReactDOM) {
+        rootEl.innerHTML = '<div class="app-error"><h1>React did not load</h1><p>Please open this file with an internet connection, or host it on a site that allows CDN scripts.</p></div>';
+        return;
+    }
+    try {
+        ReactDOM.createRoot(rootEl).render(React.createElement(CreatureQuestOverworld));
+    }
+    catch (err) {
+        console.error(err);
+        rootEl.innerHTML = '<div class="app-error"><h1>Game failed to start</h1><pre>' + String((err && err.stack) || err).replace(/[&<>]/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]); }) + '</pre></div>';
+    }
+})();
+
+  </script>
+</body>
+</html>
